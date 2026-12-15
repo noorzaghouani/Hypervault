@@ -12,7 +12,7 @@ class SessionModel {
 
     static async create(userId, token, expiresAt, ip) {
         await pool.execute(
-            'INSERT INTO sessions (user_id, jwt_token, expires_at, ip_address) VALUES (?, ?, ?, ?)',
+            'INSERT INTO sessions (user_id, token_hash, expires_at, ip_address) VALUES (?, ?, ?, ?)',
             [userId, hashToken(token), expiresAt, ip]
         );
     }
@@ -23,10 +23,10 @@ class SessionModel {
     // unknown, revoked or expired, or if the account has been disabled
     static async findActiveUser(token) {
         const [rows] = await pool.execute(
-            `SELECT u.id, u.username, u.email, u.role
+            `SELECT u.id, u.username, u.email, u.role, u.must_change_password
              FROM sessions s
              JOIN users u ON u.id = s.user_id
-             WHERE s.jwt_token = ? AND s.is_valid = TRUE AND s.expires_at > NOW() AND u.is_active = TRUE`,
+             WHERE s.token_hash = ? AND s.is_valid = TRUE AND s.expires_at > NOW() AND u.is_active = TRUE`,
             [hashToken(token)]
         );
         return rows[0] || null;

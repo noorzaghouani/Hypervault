@@ -12,7 +12,7 @@ class ValidationService {
     // ── Email 
 
     static isValidEmail(email) {
-        if (typeof email !== 'string' || email.length > 254) return false;
+        if (typeof email !== 'string' || email.length > 100) return false;   // size of the column
         return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
     }
 

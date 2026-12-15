@@ -36,22 +36,11 @@ class CryptoService {
         });
     }
 
+    // Errors are not caught: a server out of memory is not a wrong password, which would lock the account
     static async verifyPassword(password, hash) {
-        if (!hash || typeof hash !== 'string') return false;
-        if (hash.startsWith('$argon2')) {
-            try {
-                return await argon2.verify(hash, password);
-            } catch {
-                return false;
-            }
-        }
-        if (hash.startsWith('$2')) {
-            try {
-                return await bcrypt.compare(password, hash);
-            } catch {
-                return false;
-            }
-        }
+        if (typeof password !== 'string' || typeof hash !== 'string') return false;
+        if (hash.startsWith('$argon2')) return argon2.verify(hash, password);
+        if (hash.startsWith('$2'))      return bcrypt.compare(password, hash);
         return false;
     }
 

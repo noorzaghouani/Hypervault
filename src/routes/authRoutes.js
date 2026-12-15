@@ -1,43 +1,28 @@
 'use strict';
 const express        = require('express');
 const router         = express.Router();
-const rateLimit      = require('express-rate-limit');
-const { requireAuth, requirePassword } = require('../middlewares/authMiddleware');
+const { requireAuth, requirePassword, requireSession } = require('../middlewares/authMiddleware');
+const { loginLimiter, passwordLimiter, recoveryLimiter, webAuthnLimiter } = require('../middlewares/rateLimiters');
 const authController     = require('../controllers/authController');
 const webAuthnController = require('../controllers/webAuthnController');
 const { requirePendingAuth } = webAuthnController;
 
-const loginLimiter = rateLimit({
-    windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: 'Too many login attempts. Please wait 1 minute.' })
-});
-
-// Shared by every route that checks the current password, so guesses add up across them
-const passwordLimiter = rateLimit({
-    windowMs: 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: 'Too many password attempts. Please wait 1 minute.' })
-});
-
-const webAuthnLimiter = rateLimit({
-    windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: 'Too many WebAuthn requests.' })
-});
-
 // ── Password authentication ──────────────────────────────────────────────────
-router.post('/login',           loginLimiter,                          authController.login);
-router.post('/logout',          requireAuth,                           authController.logout);
-router.get('/me',               requireAuth,                           authController.me);
-router.post('/change-password', requireAuth, passwordLimiter,          authController.changePassword);
+router.post('/login',           loginLimiter,                    authController.login);
+router.post('/logout',          requireSession,                  authController.logout);
+router.get('/me',               requireSession,                  authController.me);
+router.post('/change-password', requireSession, passwordLimiter, authController.changePassword);
 
 // ── WebAuthn: registration (logged-in user, password confirmed again) ────────
-router.post('/webauthn/register-options', requireAuth,     passwordLimiter, requirePassword, webAuthnController.registerOptions);
-router.post('/webauthn/register-verify',  requireAuth,     webAuthnLimiter, webAuthnController.registerVerify);
-router.get('/webauthn/status',            requireAuth,                       webAuthnController.status);
-router.delete('/webauthn/remove',         requireAuth,     passwordLimiter, requirePassword, webAuthnController.remove);
+router.get('/webauthn/status',            requireAuth, webAuthnController.status);
+router.post('/webauthn/register-options', requireAuth, passwordLimiter, requirePassword, webAuthnController.registerOptions);
+router.post('/webauthn/register-verify',  requireAuth, webAuthnLimiter, webAuthnController.registerVerify);
+router.post('/webauthn/recovery-codes',   requireAuth, passwordLimiter, requirePassword, webAuthnController.renewRecoveryCodes);
+router.delete('/webauthn/remove',         requireAuth, passwordLimiter, requirePassword, webAuthnController.remove);
 
-// ── WebAuthn: MFA login (once the password is accepted) ──────────────────────
-router.post('/webauthn/login-options', requirePendingAuth, webAuthnLimiter, webAuthnController.loginOptions);
-router.post('/webauthn/login-verify',  requirePendingAuth, webAuthnLimiter, webAuthnController.loginVerify);
+// ── Second step of the login (once the password is accepted) ─────────────────
+router.post('/webauthn/login-options',  requirePendingAuth, webAuthnLimiter, webAuthnController.loginOptions);
+router.post('/webauthn/login-verify',   requirePendingAuth, webAuthnLimiter, webAuthnController.loginVerify);
+router.post('/webauthn/login-recovery', requirePendingAuth, recoveryLimiter, webAuthnController.loginRecovery);
 
 module.exports = router;
-

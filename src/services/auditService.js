@@ -9,6 +9,9 @@ const roleLabel   = (role) => ROLE_LABELS[role] || role || '';
 const docLabel    = (id) => `#${String(id || '').slice(0, 8)}`;
 const accessLabel = (d) => `[${d.classification || 'PRIVATE'}${d.classification === 'SHARED WITH' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
 
+// Longer values are cut: MySQL would refuse the whole entry, and the action would leave no trace
+const fit = (text, length) => text?.slice(0, length) ?? null;
+
 class AuditService {
 
     // ── Write log ─────────────────────────────────────────────────────────────
@@ -16,7 +19,7 @@ class AuditService {
     static async log({ action, userId = null, details = null, ip = null, userAgent = null, success = true }) {
         await pool.execute(
             'INSERT INTO audit_logs (user_id, action, details, ip_address, user_agent, success) VALUES (?, ?, ?, ?, ?, ?)',
-            [userId, action, details ? JSON.stringify(details) : null, ip, userAgent, success]
+            [userId, action, details ? JSON.stringify(details) : null, fit(ip, 45), fit(userAgent, 255), success]
         );
     }
 
@@ -27,7 +30,7 @@ class AuditService {
             `SELECT al.*, u.username, u.role
              FROM audit_logs al
              LEFT JOIN users u ON al.user_id = u.id
-             ORDER BY al.timestamp DESC
+             ORDER BY al.id DESC
              LIMIT ?`,
             [Number(limit)]
         );
@@ -47,7 +50,7 @@ class AuditService {
             `SELECT al.*, u.username, u.role
              FROM audit_logs al
              LEFT JOIN users u ON al.user_id = u.id
-             ORDER BY al.timestamp DESC
+             ORDER BY al.id DESC
              LIMIT ? OFFSET ?`,
             [safeLimit, offset]
         );
@@ -75,7 +78,7 @@ class AuditService {
             `SELECT al.id, al.timestamp, al.action, u.username, u.role, al.success, al.ip_address, al.user_agent, al.details
              FROM audit_logs al
              LEFT JOIN users u ON al.user_id = u.id
-             ORDER BY al.timestamp DESC`
+             ORDER BY al.id DESC`
         );
         return rows;
     }
@@ -149,6 +152,14 @@ class AuditService {
                 return `WebAuthn biometric verification failed${d.reason ? ` (${d.reason})` : ''}`;
             case 'WEBAUTHN_REGISTER_FAILED':
                 return `WebAuthn passkey enrollment refused${d.reason ? ` (${d.reason})` : ''}`;
+            case 'RECOVERY_CODE_USED':
+                return `Logged in with a recovery code instead of the passkey (${d.left ?? 0} left)`;
+            case 'RECOVERY_CODE_FAILED':
+                return `Recovery code refused${d.reason ? ` (${d.reason})` : ''}`;
+            case 'RECOVERY_CODES_RENEWED':
+                return `New recovery codes created`;
+            case 'PASSKEY_RESET':
+                return `Passkey of user "${d.targetUsername || d.targetId || ''}" removed by ${d.source || 'an admin'}`;
             case 'REAUTH_FAILED':
                 return `Wrong password entered to confirm a sensitive action [${d.endpoint || ''}]`;
             case 'AUDIT_EXPORTED':

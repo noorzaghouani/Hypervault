@@ -1,8 +1,10 @@
 'use strict';
 const pool            = require('../config/db');
 const DocumentModel   = require('../models/documentModel');
+const WebAuthnModel   = require('../models/webAuthnModel');
 const AuditService    = require('../services/auditService');
 const DocumentService = require('../services/documentService');
+const RecoveryCodeService = require('../services/recoveryCodeService');
 
 // Result of the live document checks, kept 30 seconds to reduce CPU load under frequent polling
 let cryptoAuditCache = {
@@ -37,7 +39,7 @@ const getDashboard = async (req, res) => {
 
         if (isSuperAdmin) {
             const [docsRow]   = await pool.query('SELECT COUNT(*) AS c FROM documents');
-            const [eventsRow] = await pool.query('SELECT COUNT(*) AS c FROM audit_logs WHERE DATE(timestamp) = CURDATE()');
+            const [eventsRow] = await pool.query('SELECT COUNT(*) AS c FROM audit_logs WHERE timestamp >= CURDATE()');
             totalDocs   = docsRow[0].c;
             totalEvents = eventsRow[0].c;
             recentLogs  = await AuditService.getRecent(25);
@@ -64,7 +66,7 @@ const getDashboard = async (req, res) => {
 
             // ── 2. Access violations (RBAC / IDOR attempts blocked today) ──────────────
             const [rbacRow] = await pool.query(
-                "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'UNAUTHORIZED_ACCESS' AND DATE(timestamp) = CURDATE()"
+                "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'UNAUTHORIZED_ACCESS' AND timestamp >= CURDATE()"
             );
             const rbacViolations = rbacRow[0].c;
 
@@ -170,6 +172,15 @@ const getDashboard = async (req, res) => {
                     priority: 'CRITICAL',
                     priorityClass: 'rose',
                     actionUrl: '/documents'
+                });
+            }
+            if (await WebAuthnModel.hasCredentials(req.user.id) && await RecoveryCodeService.countLeft(req.user.id) === 0) {
+                pendingSecurityTasks.push({
+                    title: 'No Recovery Codes',
+                    subtitle: 'Losing your phone would lock you out',
+                    priority: 'HIGH PRIORITY',
+                    priorityClass: 'amber',
+                    actionUrl: '/security'
                 });
             }
             if (locked.length > 0) {

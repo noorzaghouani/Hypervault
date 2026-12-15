@@ -1,8 +1,10 @@
 'use strict';
 const jwt            = require('jsonwebtoken');
-const { ALLOWED_ORIGINS } = require('../config/origins');
+const { ALLOWED_ORIGINS, APP_HOST } = require('../config/origins');
 const WebAuthnModel  = require('../models/webAuthnModel');
+const AccountService = require('../services/accountService');
 const AuditService   = require('../services/auditService');
+const RecoveryCodeService = require('../services/recoveryCodeService');
 const SessionService = require('../services/sessionService');
 const UserModel      = require('../models/userModel');
 
@@ -19,10 +21,6 @@ const RP_NAME = 'HyperVault Security Portal';
 // Stable algorithms only: by default the library also offers ML-DSA, still experimental in Node.js
 const ALGORITHMS = [COSEALG.EdDSA, COSEALG.ES256, COSEALG.RS256];
 
-const getRpId = (req) => {
-    return req?.hostname === 'localhost' ? 'localhost' : 'hypervault.com';
-};
-
 const CLEAR_COOKIE_OPTIONS = {
     httpOnly: true,
     secure  : true,
@@ -37,7 +35,7 @@ const verifyResponse = async (verify, req, options) => {
         return await verify({
             response               : req.body,
             expectedOrigin         : ALLOWED_ORIGINS,
-            expectedRPID           : [getRpId(req), 'hypervault.com', 'localhost'],
+            expectedRPID           : APP_HOST,
             requireUserVerification: true,   // Fingerprint, face or PIN required
             ...options,
         });
@@ -61,6 +59,23 @@ const requirePendingAuth = (req, res, next) => {
     }
 };
 
+// Last step of a login with two factors (same order as authController.login: trace first, then session)
+const finishLogin = async (req, res, user, action, details) => {
+    await UserModel.updateLastLogin(user.id, req.ip);
+    await AuditService.log({ action, userId: user.id, details, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
+
+    res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
+    await SessionService.open(res, user.id, req.ip);
+    res.json({ success: true, user: UserModel.toClient(user) });
+};
+
+// The account may have been disabled between the password and the second factor
+const refuseDisabled = async (req, res, action) => {
+    res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
+    await AuditService.log({ action, userId: req.pendingUser.id, details: { reason: 'Account disabled' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
+    res.status(401).json({ error: 'Invalid credentials.' });
+};
+
 // ── POST /api/auth/webauthn/register-options ──────────────────────────────────
 // Builds the options to register a new passkey for the logged-in user
 const registerOptions = async (req, res) => {
@@ -78,7 +93,7 @@ const registerOptions = async (req, res) => {
 
         const options = await generateRegistrationOptions({
             rpName     : RP_NAME,
-            rpID       : getRpId(req),
+            rpID       : APP_HOST,
             userID     : Buffer.from(userId.toString()),
             userName   : user.username,
             userDisplayName: user.username,
@@ -150,7 +165,12 @@ const registerVerify = async (req, res) => {
             success  : true
         });
 
-        res.json({ success: true, message: 'Passkey registered successfully.' });
+        // Codes that will replace the phone if it is lost, unless the user still has some
+        const recoveryCodes = await RecoveryCodeService.countLeft(userId) === 0
+            ? await RecoveryCodeService.renew(userId)
+            : undefined;
+
+        res.json({ success: true, message: 'Passkey registered successfully.', recoveryCodes });
     } catch (err) {
         console.error('WebAuthn registerVerify error:', err.message);
         res.status(500).json({ error: 'Passkey registration failed.' });
@@ -179,7 +199,7 @@ const loginOptions = async (req, res) => {
         });
 
         const options = await generateAuthenticationOptions({
-            rpID            : getRpId(req),
+            rpID            : APP_HOST,
             userVerification: 'required',   // Fingerprint, face or PIN required
             allowCredentials,
         });
@@ -230,46 +250,59 @@ const loginVerify = async (req, res) => {
         // Load the full user record
         const user = await UserModel.findById(userId);
 
-        // The account may have been disabled between the password and the fingerprint
-        if (!user || !user.is_active) {
-            res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
-            await AuditService.log({ action: 'WEBAUTHN_LOGIN_FAILED', userId, details: { reason: 'Account disabled' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
-            return res.status(401).json({ error: 'Invalid credentials.' });
-        }
+        if (!user || !user.is_active) return await refuseDisabled(req, res, 'WEBAUTHN_LOGIN_FAILED');
 
-        await UserModel.updateLastLogin(user.id, req.ip);
-
-        await AuditService.log({
-            action   : 'WEBAUTHN_LOGIN_SUCCESS',
-            userId,
-            ip       : req.ip,
-            userAgent: req.headers['user-agent'],
-            details  : { credentialId: dbCred.credential_id.slice(0, 12) + '...' },
-            success  : true
-        });
-
-        // Clear the pending cookie and open the session (same steps as authController.login)
-        res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
-        await SessionService.open(res, user.id, req.ip);
-        res.json({
-            success: true,
-            user   : { id: user.id, username: user.username, role: user.role, email: user.email }
-        });
+        await finishLogin(req, res, user, 'WEBAUTHN_LOGIN_SUCCESS', { credentialId: dbCred.credential_id.slice(0, 12) + '...' });
     } catch (err) {
         console.error('WebAuthn loginVerify error:', err.message);
         res.status(500).json({ error: 'Biometric verification error.' });
     }
 };
 
+// ── POST /api/auth/webauthn/login-recovery ────────────────────────────────────
+// Phone lost: a one-time recovery code replaces the passkey, once the password is accepted
+const loginRecovery = async (req, res) => {
+    try {
+        const user = await UserModel.findById(req.pendingUser.id);
+        if (!user || !user.is_active) return await refuseDisabled(req, res, 'RECOVERY_CODE_FAILED');
+
+        if (!await RecoveryCodeService.use(user.id, req.body.code ?? '')) {
+            await AuditService.log({ action: 'RECOVERY_CODE_FAILED', userId: user.id, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
+            return res.status(401).json({ error: 'This recovery code is wrong or has already been used.' });
+        }
+        await finishLogin(req, res, user, 'RECOVERY_CODE_USED', { left: await RecoveryCodeService.countLeft(user.id) });
+    } catch (err) {
+        console.error('WebAuthn loginRecovery error:', err.message);
+        res.status(500).json({ error: 'Recovery error. Please try again.' });
+    }
+};
+
+// ── POST /api/auth/webauthn/recovery-codes ────────────────────────────────────
+// New codes for a user who already has a passkey. The previous ones stop working.
+const renewRecoveryCodes = async (req, res) => {
+    try {
+        if (!await WebAuthnModel.hasCredentials(req.user.id)) {
+            return res.status(400).json({ error: 'Register a passkey first.' });
+        }
+        const recoveryCodes = await RecoveryCodeService.renew(req.user.id);
+        await AuditService.log({ action: 'RECOVERY_CODES_RENEWED', userId: req.user.id, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
+        res.json({ success: true, recoveryCodes });
+    } catch (err) {
+        console.error('WebAuthn renewRecoveryCodes error:', err.message);
+        res.status(500).json({ error: 'Unable to create recovery codes.' });
+    }
+};
+
 // ── GET /api/auth/webauthn/status ─────────────────────────────────────────────
-// Tells whether the user has a registered passkey
+// Tells whether the user has a registered passkey, and how many recovery codes are left
 const status = async (req, res) => {
     try {
         const creds = await WebAuthnModel.findByUserId(req.user.id);
         res.json({
             enrolled: creds.length > 0,
             count   : creds.length,
-            createdAt: creds[0]?.created_at || null
+            createdAt: creds[0]?.created_at || null,
+            recoveryCodesLeft: await RecoveryCodeService.countLeft(req.user.id)
         });
     } catch {
         res.status(500).json({ error: 'Failed to retrieve passkey status.' });
@@ -277,10 +310,10 @@ const status = async (req, res) => {
 };
 
 // ── DELETE /api/auth/webauthn/remove ──────────────────────────────────────────
-// Removes every passkey of the user
+// Removes every passkey of the user, and the recovery codes that went with them
 const remove = async (req, res) => {
     try {
-        const deleted = await WebAuthnModel.deleteByUserId(req.user.id);
+        const deleted = await AccountService.removePasskeys(req.user.id);
         await AuditService.log({
             action   : 'WEBAUTHN_REMOVED',
             userId   : req.user.id,
@@ -295,4 +328,7 @@ const remove = async (req, res) => {
     }
 };
 
-module.exports = { registerOptions, registerVerify, loginOptions, loginVerify, status, remove, requirePendingAuth };
+module.exports = {
+    registerOptions, registerVerify, loginOptions, loginVerify, loginRecovery,
+    renewRecoveryCodes, status, remove, requirePendingAuth
+};

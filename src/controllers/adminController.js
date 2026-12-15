@@ -2,6 +2,7 @@
 const crypto            = require('crypto');
 const UserModel         = require('../models/userModel');
 const SessionModel      = require('../models/sessionModel');
+const AccountService    = require('../services/accountService');
 const AuditService      = require('../services/auditService');
 const CryptoService     = require('../services/cryptoService');
 const SessionService    = require('../services/sessionService');
@@ -110,26 +111,7 @@ const createUser = async (req, res) => {
         const existing = await UserModel.findByEmail(email);
         if (existing) return res.status(409).json({ error: 'Email already registered.' });
 
-        // 1. Hash with Argon2id
-        const passwordHash = await CryptoService.hashPassword(password);
-
-        // 2. Generate RSA-2048 key pair (async — avoids blocking the event loop)
-        const { publicKey, privateKey } = await new Promise((resolve, reject) => {
-            crypto.generateKeyPair('rsa', {
-                modulusLength     : 2048,
-                publicKeyEncoding : { type: 'spki',  format: 'pem' },
-                privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
-            }, (err, pub, priv) => {
-                if (err) return reject(err);
-                resolve({ publicKey: pub, privateKey: priv });
-            });
-        });
-
-        // 3. Encrypt private key AES-256-GCM at rest
-        const privateKeyEnc = CryptoService.encrypt(privateKey);
-
-        // 4. Insert
-        const newUserId = await UserModel.create({ username, email, passwordHash, role, publicKey, privateKeyEnc });
+        const newUserId = await AccountService.create({ username, email, role, password });
 
         await AuditService.log({ action: 'USER_CREATED', userId: req.user.id, details: { createdUserId: newUserId, username, role, email }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
 
@@ -157,7 +139,7 @@ const resetPassword = async (req, res) => {
         const tempPassword = 'HyperVault#' + crypto.randomBytes(4).toString('hex') + '!' + new Date().getFullYear();
         const newHash      = await CryptoService.hashPassword(tempPassword);
 
-        await UserModel.updatePassword(targetId, newHash);
+        await UserModel.updatePassword(targetId, newHash, targetId !== req.user.id);   // their own: nobody else has seen it
         await UserModel.unlock(targetId);
 
         // Sessions opened with the old password are revoked. An admin resetting their own password
@@ -173,4 +155,25 @@ const resetPassword = async (req, res) => {
     }
 };
 
-module.exports = { listUsers, unlockUser, updateRole, toggleActive, createUser, resetPassword };
+// ── POST /api/admin/users/:id/reset-passkey ───────────────────────────────────
+// For a user who lost their phone and has no recovery code left. The admin confirms their own password.
+const resetPasskey = async (req, res) => {
+    try {
+        const targetId = parseId(req.params.id);
+        if (!targetId) return res.status(400).json({ error: 'Invalid user ID.' });
+        if (targetId === req.user.id) return res.status(400).json({ error: 'Manage your own passkey from the Biometric Passkey page.' });
+
+        const target = await UserModel.findById(targetId);
+        if (!target) return res.status(404).json({ error: 'User not found.' });
+
+        const removed = await AccountService.resetPasskey(targetId);
+        if (removed === 0) return res.status(409).json({ error: 'This user has no passkey.' });
+
+        await AuditService.log({ action: 'PASSKEY_RESET', userId: req.user.id, details: { targetId, targetUsername: target.username }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
+        res.json({ success: true, message: `${target.username} can log in with their password and register a new phone.` });
+    } catch {
+        res.status(500).json({ error: 'Passkey reset failed.' });
+    }
+};
+
+module.exports = { listUsers, unlockUser, updateRole, toggleActive, createUser, resetPassword, resetPasskey };

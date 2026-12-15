@@ -32,9 +32,16 @@ class UserModel {
 
     static async findAll() {
         const [rows] = await pool.execute(
-            'SELECT id, username, email, role, is_active, failed_attempts, locked_until, last_login, created_at FROM users ORDER BY created_at DESC'
+            `SELECT id, username, email, role, is_active, must_change_password, failed_attempts, locked_until, last_login, created_at,
+                    EXISTS (SELECT 1 FROM webauthn_credentials w WHERE w.user_id = users.id) AS has_passkey
+             FROM users ORDER BY created_at DESC`
         );
         return rows;
+    }
+
+    // What the interface receives about the logged-in user
+    static toClient({ id, username, role, email, must_change_password }) {
+        return { id, username, role, email, mustChangePassword: Boolean(must_change_password) };
     }
 
     // ── Account lockout ───────────────────────────────────────────────────────
@@ -68,12 +75,14 @@ class UserModel {
 
     // ── Password ──────────────────────────────────────────────────────────────
 
-    static async updatePassword(id, hash) {
-        await pool.execute('UPDATE users SET password_hash = ? WHERE id = ?', [hash, id]);
+    // mustChange: someone else knows this password, the user has to replace it at the next login
+    static async updatePassword(id, hash, mustChange) {
+        await pool.execute('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?', [hash, mustChange, id]);
     }
 
     // ── Admin ─────────────────────────────────────────────────────────────────
 
+    // The password comes from someone else: the user will have to replace it (must_change_password)
     static async create({ username, email, passwordHash, role, publicKey, privateKeyEnc }) {
         const [result] = await pool.execute(
             'INSERT INTO users (username, email, password_hash, role, public_key, private_key_enc) VALUES (?, ?, ?, ?, ?, ?)',

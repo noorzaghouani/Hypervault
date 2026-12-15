@@ -11,7 +11,8 @@ const COOKIE_CLEAR_OPTIONS = {
     secure  : true
 };
 
-const requireAuth = async (req, res, next) => {
+// Logged in: enough to know who it is, to log out and to change the password
+const requireSession = async (req, res, next) => {
     const token = req.cookies?.jwt;
     if (!token) return res.status(401).json({ error: 'Authentication required. Please log in.' });
 
@@ -29,6 +30,12 @@ const requireAuth = async (req, res, next) => {
         res.status(401).json({ error: 'Invalid or expired session.' });
     }
 };
+
+// Logged in with a password that nobody else knows: required for everything else
+const requireAuth = [requireSession, (req, res, next) => {
+    if (req.user.must_change_password) return res.status(403).json({ error: 'Choose your own password first.' });
+    next();
+}];
 
 // Asks for the password again before changing the second factor: an open session alone
 // (stolen cookie, unattended computer) is not enough. Runs after requireAuth.
@@ -51,4 +58,4 @@ const requirePassword = async (req, res, next) => {
     next();
 };
 
-module.exports = { requireAuth, requirePassword };
+module.exports = { requireAuth, requirePassword, requireSession };
