@@ -17,6 +17,9 @@ certs/*.pfx
 *.key
 *.crt
 
+# ── Encrypted documents ───────────────────────────────────────────────────────
+storage/
+
 # ── Dependencies ──────────────────────────────────────────────────────────────
 node_modules/
 frontend/node_modules/

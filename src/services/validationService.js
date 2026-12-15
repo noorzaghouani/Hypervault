@@ -59,12 +59,6 @@ class ValidationService {
         const t = title.trim();
         return t.length >= 3 && t.length <= 200;
     }
-
-    static isValidDocumentContent(content) {
-        if (typeof content !== 'string') return false;
-        const c = content.trim();
-        return c.length >= 1 && c.length <= 100000;
-    }
 }
 
 module.exports = ValidationService;

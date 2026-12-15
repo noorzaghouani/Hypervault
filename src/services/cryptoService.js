@@ -59,28 +59,39 @@ class CryptoService {
         return !hash || !hash.startsWith('$argon2id');
     }
 
-    // ── AES-256-GCM 
+    // ── AES-256-GCM
+    // `context` names what is being encrypted. It is authenticated, not stored: data encrypted for
+    // one document or field cannot be decrypted in the place of another.
 
-    static encrypt(plaintext) {
-        const key       = _getAesKey();
-        const iv        = crypto.randomBytes(12);
-        const cipher    = crypto.createCipheriv('aes-256-gcm', key, iv);
-        const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-        const authTag   = cipher.getAuthTag();
+    static encryptBuffer(data, context = '') {
+        const iv     = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', _getAesKey(), iv, { authTagLength: 16 });
+        cipher.setAAD(Buffer.from(context, 'utf8'));
+        const encrypted = Buffer.concat([cipher.update(data), cipher.final()]);
 
-        return iv.toString('hex') + authTag.toString('hex') + encrypted.toString('hex');
+        return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
     }
 
-    static decrypt(encryptedHex) {
-        const key        = _getAesKey();
-        const iv         = Buffer.from(encryptedHex.slice(0, 24), 'hex');
-        const authTag    = Buffer.from(encryptedHex.slice(24, 56), 'hex');
-        const ciphertext = Buffer.from(encryptedHex.slice(56), 'hex');
+    static decryptBuffer(data, context = '') {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', _getAesKey(), data.subarray(0, 12), { authTagLength: 16 });
+        decipher.setAAD(Buffer.from(context, 'utf8'));
+        decipher.setAuthTag(data.subarray(12, 28));
 
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-        decipher.setAuthTag(authTag);
+        return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
+    }
 
-        return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    static encrypt(plaintext, context) {
+        return CryptoService.encryptBuffer(Buffer.from(plaintext, 'utf8'), context).toString('hex');
+    }
+
+    static decrypt(encryptedHex, context) {
+        return CryptoService.decryptBuffer(Buffer.from(encryptedHex, 'hex'), context).toString('utf8');
+    }
+
+    // ── SHA-256
+
+    static sha256(data) {
+        return crypto.createHash('sha256').update(data).digest('hex');
     }
 
     // ── HMAC-SHA256 (uses dedicated HMAC_KEY — separate from AES_KEY)

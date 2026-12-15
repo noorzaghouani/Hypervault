@@ -1,236 +1,324 @@
 'use strict';
+const crypto            = require('crypto');
 const DocumentModel     = require('../models/documentModel');
 const UserModel         = require('../models/userModel');
 const CryptoService     = require('../services/cryptoService');
+const DocumentService   = require('../services/documentService');
 const ValidationService = require('../services/validationService');
 const AuditService      = require('../services/auditService');
+const { FileInspector, FileRejected, FILE_TYPES } = require('../services/fileInspector');
 const { invalidateCryptoAuditCache } = require('./dashboardController');
+
+const UUID            = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const CLASSIFICATIONS = ['PRIVATE', 'SHARED WITH', 'PUBLIC'];
+const SHARE_TARGETS   = ['all', 'super_admin', 'hr_manager', 'employee'];
+
+// ── Access rules ──────────────────────────────────────────────────────────────
+// A PRIVATE document belongs to its owner alone: even a super_admin cannot read or change it.
+
+const isOwner      = (user, doc) => doc.user_id === user.id;
+const isSuperAdmin = (user) => user.role === 'super_admin';
+
+const canRead = (user, doc) =>
+    isOwner(user, doc) ||
+    doc.classification === 'PUBLIC' ||
+    (doc.classification === 'SHARED WITH' && (isSuperAdmin(user) || ['all', user.role].includes(doc.shared_with)));
+
+const canEdit = (user, doc) =>
+    isOwner(user, doc) || (isSuperAdmin(user) && doc.classification !== 'PRIVATE');
+
+const canDelete = (user, doc) => user.role !== 'hr_manager' && canEdit(user, doc);
+
+// A tampered document can no longer be opened by anyone: a super_admin may clear it away
+const canClear = (user, doc) => canDelete(user, doc) || isSuperAdmin(user);
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+const audit = (req, action, details, success = true) => AuditService.log({
+    action, userId: req.user.id, details, ip: req.ip, userAgent: req.headers['user-agent'], success
+});
+
+const findDocument = async (req) => UUID.test(req.params.id) ? DocumentModel.findById(req.params.id) : null;
+
+const refuse = async (req, res, reason) => {
+    await audit(req, 'UNAUTHORIZED_ACCESS', { targetDocId: req.params.id, reason }, false);
+    res.status(403).json({ error: 'Access denied. You do not have permission to do this.' });
+};
+
+// The record or the file no longer matches what HyperVault saved: nothing is shown to anyone
+const block = async (req, res, doc, part) => {
+    await audit(req, 'INTEGRITY_VIOLATION', { docId: doc.id, part }, false);
+    res.status(409).json({
+        error    : 'This document was modified outside HyperVault and has been blocked.',
+        tampered : true,
+        canDelete: canClear(req.user, doc)
+    });
+};
+
+// Loads a document the user may read, with its decrypted file (null if missing or modified).
+// Otherwise answers the request itself and returns null.
+const openDocument = async (req, res, lastAttempt = false) => {
+    const doc = await findDocument(req);
+    if (!doc) {
+        res.status(404).json({ error: 'Document not found.' });
+        return null;
+    }
+    const metadata = DocumentService.openMetadata(doc);
+    if (!metadata) {
+        await block(req, res, doc, 'record');
+        return null;
+    }
+    if (!canRead(req.user, doc)) {
+        await refuse(req, res, 'Restricted document');
+        return null;
+    }
+    const file = await DocumentService.openFile(doc, metadata);
+    // The file may have just been replaced by a new version: read the record once more
+    if (!file && !lastAttempt) return openDocument(req, res, true);
+    return { doc, metadata, file };
+};
+
+// File names may contain accents, quotes or brackets (RFC 5987)
+const encodeFileName = (name) =>
+    encodeURIComponent(name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+
+// Changes with every save. An edit form sends back the version it started from.
+const versionOf = (doc) => CryptoService.sha256(doc.hmac).slice(0, 16);
+
+// Reads title, classification and sharing from the form. Missing values are taken from `current`.
+const readForm = (body, current = {}) => {
+    const title          = ValidationService.sanitize(body.title ?? current.title ?? '');
+    const classification = body.classification ?? current.classification;
+
+    if (!ValidationService.isValidDocumentTitle(title)) return { error: 'Title must be between 3 and 200 characters.' };
+    if (!CLASSIFICATIONS.includes(classification)) return { error: 'Invalid classification.' };
+
+    const sharedWith = { PRIVATE: 'author', PUBLIC: 'all' }[classification] ?? body.shared_with ?? current.shared_with;
+    if (classification === 'SHARED WITH' && !SHARE_TARGETS.includes(sharedWith)) {
+        return { error: 'Choose who the document is shared with.' };
+    }
+    return { title, classification, sharedWith };
+};
+
+// Checks the uploaded file. Returns { type, name }, or answers the request and returns null.
+const inspectUpload = async (req, res) => {
+    const name = FileInspector.cleanName(req.file.originalname);
+    try {
+        return { type: FileInspector.inspect(req.file.buffer, name), name };
+    } catch (err) {
+        if (!(err instanceof FileRejected)) throw err;
+        await audit(req, 'UPLOAD_REJECTED', { reason: err.message }, false);
+        res.status(415).json({ error: err.message });
+        return null;
+    }
+};
+
+const conflict = (res) => res.status(409).json({
+    error: 'Someone else has changed this document in the meantime. Reload the page and try again.'
+});
+
+const summaryOf = (doc, metadata) => ({
+    id            : doc.id,
+    title         : metadata.title,
+    fileName      : metadata.fileName,
+    fileType      : doc.file_type,
+    fileSize      : doc.file_size,
+    classification: doc.classification,
+    shared_with   : doc.shared_with,
+    user_id       : doc.user_id,
+    username      : doc.username,
+    created_at    : doc.created_at,
+    updated_at    : doc.updated_at
+});
 
 // ── GET /api/documents ────────────────────────────────────────────────────────
 const listDocuments = async (req, res) => {
     try {
-        const isSuperAdmin = req.user.role === 'super_admin';
-        const docs = await DocumentModel.findAccessibleByUser(req.user);
-        const decryptedDocs = docs.map(doc => {
-            let title = '[Encrypted Title]';
-            try { title = CryptoService.decrypt(doc.title_enc); } catch { title = '[Decryption Error]'; }
-            const { title_enc, ...rest } = doc;
-            return { ...rest, title };
-        });
-        res.json({ documents: decryptedDocs, isSuperAdmin });
-    } catch {
+        const documents = [];
+        for (const doc of await DocumentModel.findAccessibleByUser(req.user)) {
+            const metadata = DocumentService.openMetadata(doc);
+            if (metadata) {
+                documents.push(summaryOf(doc, metadata));
+            } else if (isOwner(req.user, doc) || isSuperAdmin(req.user)) {
+                // Tampered: only its owner and the super_admins know, and nothing of it is revealed
+                documents.push({ id: doc.id, tampered: true, created_at: doc.created_at });
+            }
+        }
+        res.json({ documents });
+    } catch (err) {
+        console.error('listDocuments error:', err.message);
         res.status(500).json({ error: 'Failed to retrieve documents.' });
     }
 };
 
-// ── POST /api/documents ───────────────────────────────────────────────────────
+// ── POST /api/documents (multipart form: file, title, classification, shared_with) ──
 const createDocument = async (req, res) => {
-    const title = ValidationService.sanitize(req.body.title || '');
-    const content = req.body.content || '';
-    let classification = ValidationService.sanitize(req.body.classification || 'PRIVATE');
-    if (!['PRIVATE', 'SHARED WITH', 'PUBLIC'].includes(classification)) classification = 'PRIVATE';
+    const form = readForm(req.body);
+    if (form.error) return res.status(400).json({ error: form.error });
+    if (!req.file)  return res.status(400).json({ error: 'Choose a PDF, Word or Excel file.' });
 
-    let sharedWith = 'all';
-    if (classification === 'SHARED WITH') {
-        const allowedTargets = ['all', 'super_admin', 'rh_manager', 'employee'];
-        const requested = ValidationService.sanitize(req.body.shared_with || 'all');
-        sharedWith = allowedTargets.includes(requested) ? requested : 'all';
-    } else if (classification === 'PRIVATE') {
-        sharedWith = 'author';
-    }
-
-    if (!ValidationService.isValidDocumentTitle(title)) {
-        return res.status(400).json({ error: 'Title must be between 3 and 200 characters.' });
-    }
-    if (!ValidationService.isValidDocumentContent(content)) {
-        return res.status(400).json({ error: 'Content cannot be empty or exceed 100,000 characters.' });
-    }
-
+    let stored;
     try {
-        const user = await UserModel.findById(req.user.id);
-        if (!user) return res.status(401).json({ error: 'User not found.' });
+        const upload = await inspectUpload(req, res);
+        if (!upload) return;
 
-        const titleEnc    = CryptoService.encrypt(title);
-        const contentEnc  = CryptoService.encrypt(content);
-        const contentHmac = CryptoService.generateHMAC(content);
+        const id = crypto.randomUUID();
+        stored   = await DocumentService.storeFile(id, req.file.buffer);
 
-        let signature = null;
-        if (user.private_key_enc) {
-            let pem = user.private_key_enc;
-            if (!pem.includes('BEGIN PRIVATE KEY') && !pem.includes('BEGIN RSA PRIVATE KEY')) {
-                try { pem = CryptoService.decrypt(pem); } catch { pem = null; }
-            }
-            if (pem) signature = CryptoService.signDocument(content, pem);
-        }
+        const doc = DocumentService.seal({
+            id,
+            user_id       : req.user.id,
+            file_type     : upload.type,
+            file_size     : stored.file_size,
+            storage_name  : stored.storage_name,
+            classification: form.classification,
+            shared_with   : form.sharedWith
+        }, { title: form.title, fileName: upload.name, sha256: stored.sha256 }, await UserModel.findById(req.user.id));
 
-        const docId = await DocumentModel.create({ userId: req.user.id, titleEnc, contentEnc, contentHmac, signature, classification, sharedWith });
+        await DocumentModel.create(doc);
+        stored = null;   // now referenced by the database
         invalidateCryptoAuditCache();
-        await AuditService.log({ action: 'DOCUMENT_CREATED', userId: req.user.id, details: { docId, title: title.substring(0, 60), classification, sharedWith }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
+        await audit(req, 'DOCUMENT_CREATED', { docId: id, fileType: doc.file_type, fileSize: doc.file_size, classification: doc.classification, sharedWith: doc.shared_with });
 
-        res.status(201).json({ success: true, docId, message: 'Document created and encrypted.' });
-    } catch {
-        res.status(500).json({ error: 'Encryption or document processing failed.' });
+        res.status(201).json({ success: true, docId: id, message: 'Document encrypted and signed.' });
+    } catch (err) {
+        if (stored) await DocumentService.removeFile(stored.storage_name).catch(() => {});
+        console.error('createDocument error:', err.message);
+        res.status(500).json({ error: 'The document could not be saved.' });
     }
 };
 
 // ── GET /api/documents/:id ────────────────────────────────────────────────────
+// Details and integrity checks. The content itself is served by sendFile.
 const viewDocument = async (req, res) => {
     try {
-        const docId = parseInt(req.params.id);
-        const doc   = await DocumentModel.findById(docId);
-        if (!doc) return res.status(404).json({ error: 'Document not found.' });
+        const opened = await openDocument(req, res);
+        if (!opened) return;
 
-        const isOwner      = doc.user_id === req.user.id;
-        const isSuperAdmin = req.user.role === 'super_admin';
-        const isSharedWithRole = doc.classification === 'SHARED WITH' && (
-            doc.shared_with === 'all' ||
-            doc.shared_with === req.user.role ||
-            (doc.shared_with && doc.shared_with.split(',').includes(req.user.role)) ||
-            isSuperAdmin
-        );
-
-        let canAccess = false;
-        if (doc.classification === 'PRIVATE')     canAccess = isOwner;
-        else if (doc.classification === 'PUBLIC')  canAccess = true;
-        else if (doc.classification === 'SHARED WITH') canAccess = isOwner || isSharedWithRole;
-        else canAccess = isOwner || isSuperAdmin;
-
-        if (!canAccess) {
-            await AuditService.log({ action: 'UNAUTHORIZED_ACCESS', userId: req.user.id, details: { targetDocId: docId, reason: 'Restricted document' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
-            return res.status(403).json({ error: 'Access denied. You do not have permission to view this document.' });
+        const { doc, metadata, file } = opened;
+        const signatureValid = DocumentService.isSignatureValid(doc, metadata);
+        if (!file || !signatureValid) {
+            await audit(req, 'INTEGRITY_VIOLATION', { docId: doc.id, part: file ? 'signature' : 'file' }, false);
         }
 
-        const author = await UserModel.findById(doc.user_id);
-        let title = '', content = '', aesValid = false, hmacValid = false, signatureValid = false;
-
-        try {
-            title   = CryptoService.decrypt(doc.title_enc);
-            content = CryptoService.decrypt(doc.content_enc);
-            aesValid = true;
-            hmacValid = CryptoService.verifyHMAC(content, doc.content_hmac);
-            if (doc.signature && author?.public_key) {
-                signatureValid = CryptoService.verifySignature(content, doc.signature, author.public_key);
-            }
-        } catch {
-            content  = '[Decryption failed — data may have been tampered with!]';
-            aesValid = false;
-        }
-
-        await AuditService.log({ action: 'DOCUMENT_VIEWED', userId: req.user.id, details: { docId }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
-
-        const { title_enc, content_enc, content_hmac, signature, ...docRest } = doc;
         res.json({
             document: {
-                ...docRest,
-                title,
-                content,
-                authorUsername: author?.username || 'Unknown',
-                aesValid,
-                hmacValid,
-                signatureValid
+                ...summaryOf(doc, metadata),
+                sha256        : metadata.sha256,
+                version       : versionOf(doc),
+                signedBy      : doc.signer_username,
+                aesValid      : file !== null,
+                hmacValid     : true,   // otherwise the document is blocked above
+                signatureValid,
+                canEdit       : canEdit(req.user, doc),
+                canDelete     : canDelete(req.user, doc)
             }
         });
-    } catch {
+    } catch (err) {
+        console.error('viewDocument error:', err.message);
         res.status(500).json({ error: 'Failed to access document.' });
+    }
+};
+
+// ── GET /api/documents/:id/file ───────────────────────────────────────────────
+// Decrypted file. A PDF opens in the browser unless ?download=1; Word and Excel are always downloaded.
+const sendFile = async (req, res) => {
+    try {
+        const opened = await openDocument(req, res);
+        if (!opened) return;
+
+        const { doc, metadata, file } = opened;
+        if (!file) return await block(req, res, doc, 'file');
+
+        const inline = doc.file_type === 'pdf' && req.query.download !== '1';
+        await audit(req, inline ? 'DOCUMENT_VIEWED' : 'DOCUMENT_DOWNLOADED', { docId: doc.id });
+
+        res.set({
+            'Content-Type'       : FILE_TYPES[doc.file_type].mime,
+            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(metadata.fileName)}`,
+            'Cache-Control'      : 'no-store'   // never keep a decrypted file in the browser cache
+        });
+        res.send(file);
+    } catch (err) {
+        console.error('sendFile error:', err.message);
+        res.status(500).json({ error: 'Failed to access document.' });
+    }
+};
+
+// ── PUT /api/documents/:id (multipart form, every field optional) ─────────────
+// The document is signed again by whoever changes it. `version` avoids overwriting someone else's change.
+const updateDocument = async (req, res) => {
+    let stored;
+    try {
+        const doc = await findDocument(req);
+        if (!doc) return res.status(404).json({ error: 'Document not found.' });
+
+        const metadata = DocumentService.openMetadata(doc);
+        if (!metadata) return await block(req, res, doc, 'record');
+        if (!canEdit(req.user, doc)) return await refuse(req, res, 'Unauthorized update');
+
+        if (req.body.version && req.body.version !== versionOf(doc)) return conflict(res);
+
+        const form = readForm(req.body, { title: metadata.title, classification: doc.classification, shared_with: doc.shared_with });
+        if (form.error) return res.status(400).json({ error: form.error });
+
+        const next         = { id: doc.id, user_id: doc.user_id, file_type: doc.file_type, file_size: doc.file_size, storage_name: doc.storage_name };
+        const nextMetadata = { title: form.title, fileName: metadata.fileName, sha256: metadata.sha256 };
+
+        if (req.file) {
+            const upload = await inspectUpload(req, res);
+            if (!upload) return;
+            stored = await DocumentService.storeFile(doc.id, req.file.buffer);
+            Object.assign(next, { file_type: upload.type, file_size: stored.file_size, storage_name: stored.storage_name });
+            Object.assign(nextMetadata, { fileName: upload.name, sha256: stored.sha256 });
+        }
+
+        const sealed = DocumentService.seal(
+            { ...next, classification: form.classification, shared_with: form.sharedWith },
+            nextMetadata,
+            await UserModel.findById(req.user.id)
+        );
+        // Still the version that was read above? Two requests may arrive at the same moment
+        if (!await DocumentModel.update(sealed, doc.hmac)) {
+            if (stored) await DocumentService.removeFile(stored.storage_name);
+            return conflict(res);
+        }
+        const replaced = stored !== undefined;
+        stored = undefined;   // now referenced by the database
+        if (replaced) await DocumentService.removeFile(doc.storage_name).catch(err => console.error('Old version not removed:', err.message));
+
+        invalidateCryptoAuditCache();
+        await audit(req, 'DOCUMENT_UPDATED', { docId: doc.id, fileReplaced: replaced, classification: sealed.classification, sharedWith: sealed.shared_with });
+
+        res.json({ success: true, message: 'Document updated.' });
+    } catch (err) {
+        if (stored) await DocumentService.removeFile(stored.storage_name).catch(() => {});
+        console.error('updateDocument error:', err.message);
+        res.status(500).json({ error: 'Failed to update document.' });
     }
 };
 
 // ── DELETE /api/documents/:id ─────────────────────────────────────────────────
 const deleteDocument = async (req, res) => {
     try {
-        const docId = parseInt(req.params.id);
-        const doc   = await DocumentModel.findById(docId);
+        const doc = await findDocument(req);
         if (!doc) return res.status(404).json({ error: 'Document not found.' });
 
-        // RBAC: rh_manager cannot delete
-        if (req.user.role === 'rh_manager') {
-            await AuditService.log({ action: 'UNAUTHORIZED_ACCESS', userId: req.user.id, details: { targetDocId: docId, reason: 'Role not authorized to delete' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
-            return res.status(403).json({ error: 'Forbidden: Your role is not authorized to delete documents.' });
-        }
+        const intact = DocumentService.openMetadata(doc) !== null;
+        if (!(intact ? canDelete : canClear)(req.user, doc)) return await refuse(req, res, 'Unauthorized deletion');
 
-        // Anti-IDOR: PRIVATE docs are owner-only (consistent with GET restriction)
-        // super_admin can delete SHARED WITH / PUBLIC docs they don't own, but not PRIVATE
-        const isOwner = doc.user_id === req.user.id;
-        const isSuperAdmin = req.user.role === 'super_admin';
-        const canDelete = isOwner || (isSuperAdmin && doc.classification !== 'PRIVATE');
+        await DocumentModel.delete(doc.id);
+        // The file name of a tampered record may point to someone else's file: leave it alone
+        if (intact) await DocumentService.removeFile(doc.storage_name);
 
-        if (!canDelete) {
-            await AuditService.log({ action: 'UNAUTHORIZED_ACCESS', userId: req.user.id, details: { targetDocId: docId }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
-            return res.status(403).json({ error: 'Forbidden.' });
-        }
-
-        let deletedTitle = `Doc #${docId}`;
-        try { deletedTitle = CryptoService.decrypt(doc.title_enc); } catch {}
-
-        await DocumentModel.delete(docId);
         invalidateCryptoAuditCache();
-        await AuditService.log({ action: 'DOCUMENT_DELETED', userId: req.user.id, details: { docId, title: deletedTitle.substring(0, 60) }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
+        await audit(req, 'DOCUMENT_DELETED', { docId: doc.id });
 
         res.json({ success: true, message: 'Document deleted.' });
-    } catch {
+    } catch (err) {
+        console.error('deleteDocument error:', err.message);
         res.status(500).json({ error: 'Failed to delete document.' });
     }
 };
 
-// ── PUT /api/documents/:id ────────────────────────────────────────────────────
-const updateDocument = async (req, res) => {
-    try {
-        const docId = parseInt(req.params.id);
-        const doc   = await DocumentModel.findById(docId);
-        if (!doc) return res.status(404).json({ error: 'Document not found.' });
-
-        // Anti-IDOR: PRIVATE docs are owner-only (consistent with GET/DELETE restriction)
-        // super_admin can update SHARED WITH / PUBLIC docs they don't own, but not PRIVATE
-        const isOwnerUpd = doc.user_id === req.user.id;
-        const isSuperAdminUpd = req.user.role === 'super_admin';
-        const canUpdate = isOwnerUpd || (isSuperAdminUpd && doc.classification !== 'PRIVATE');
-
-        if (!canUpdate) {
-            await AuditService.log({ action: 'UNAUTHORIZED_ACCESS', userId: req.user.id, details: { targetDocId: docId, reason: 'Unauthorized update' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
-            return res.status(403).json({ error: 'Forbidden: You cannot update this document.' });
-        }
-
-        const title = ValidationService.sanitize(req.body.title || '');
-        const content = req.body.content || '';
-        let classification = ValidationService.sanitize(req.body.classification || doc.classification || 'PRIVATE');
-        if (!['PRIVATE', 'SHARED WITH', 'PUBLIC'].includes(classification)) classification = 'PRIVATE';
-
-        let sharedWith = 'all';
-        if (classification === 'SHARED WITH') {
-            const allowedTargets = ['all', 'super_admin', 'rh_manager', 'employee'];
-            const requested = ValidationService.sanitize(req.body.shared_with || doc.shared_with || 'all');
-            sharedWith = allowedTargets.includes(requested) ? requested : 'all';
-        } else if (classification === 'PRIVATE') {
-            sharedWith = 'author';
-        }
-
-        if (!ValidationService.isValidDocumentTitle(title))   return res.status(400).json({ error: 'Title must be between 3 and 200 characters.' });
-        if (!ValidationService.isValidDocumentContent(content)) return res.status(400).json({ error: 'Content cannot be empty or exceed 100,000 characters.' });
-
-        const user = await UserModel.findById(req.user.id);
-        if (!user) return res.status(401).json({ error: 'User not found.' });
-
-        const titleEnc    = CryptoService.encrypt(title);
-        const contentEnc  = CryptoService.encrypt(content);
-        const contentHmac = CryptoService.generateHMAC(content);
-
-        let signature = doc.signature;
-        if (user.private_key_enc) {
-            let pem = user.private_key_enc;
-            if (!pem.includes('BEGIN PRIVATE KEY') && !pem.includes('BEGIN RSA PRIVATE KEY')) {
-                try { pem = CryptoService.decrypt(pem); } catch { pem = null; }
-            }
-            if (pem) signature = CryptoService.signDocument(content, pem);
-        }
-
-        await DocumentModel.update(docId, { titleEnc, contentEnc, contentHmac, signature, classification, sharedWith });
-        invalidateCryptoAuditCache();
-        await AuditService.log({ action: 'DOCUMENT_UPDATED', userId: req.user.id, details: { docId, title: title.substring(0, 60), classification, sharedWith }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
-
-        res.json({ success: true, message: 'Document updated.' });
-    } catch {
-        res.status(500).json({ error: 'Failed to update document.' });
-    }
-};
-
-module.exports = { listDocuments, createDocument, viewDocument, deleteDocument, updateDocument };
+module.exports = { listDocuments, createDocument, viewDocument, sendFile, updateDocument, deleteDocument };

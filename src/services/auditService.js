@@ -2,8 +2,12 @@
 const pool = require('../config/db');
 
 // Names shown in the audit page for the roles stored in the database
-const ROLE_LABELS = { super_admin: 'Super Admin', rh_manager: 'HR Manager', employee: 'Employee' };
+const ROLE_LABELS = { super_admin: 'Super Admin', hr_manager: 'HR Manager', employee: 'Employee', all: 'All roles' };
 const roleLabel   = (role) => ROLE_LABELS[role] || role || '';
+
+// Titles and file names are confidential: the trail only shows the start of the document number
+const docLabel    = (id) => `#${String(id || '').slice(0, 8)}`;
+const accessLabel = (d) => `[${d.classification || 'PRIVATE'}${d.classification === 'SHARED WITH' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
 
 class AuditService {
 
@@ -90,13 +94,19 @@ class AuditService {
 
         switch (log.action) {
             case 'DOCUMENT_CREATED':
-                return `Created file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
+                return `Created ${(d.fileType || '').toUpperCase()} file ${docLabel(d.docId)} ${accessLabel(d)}`;
             case 'DOCUMENT_UPDATED':
-                return `Modified file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
+                return `Modified file ${docLabel(d.docId)} ${accessLabel(d)}${d.fileReplaced ? ' (new version of the file)' : ''}`;
             case 'DOCUMENT_DELETED':
-                return `Deleted file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''}`;
+                return `Deleted file ${docLabel(d.docId)}`;
             case 'DOCUMENT_VIEWED':
-                return `Decrypted & Viewed file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''}`;
+                return `Decrypted & viewed file ${docLabel(d.docId)}`;
+            case 'DOCUMENT_DOWNLOADED':
+                return `Decrypted & downloaded file ${docLabel(d.docId)}`;
+            case 'UPLOAD_REJECTED':
+                return `Upload refused: ${d.reason || ''}`;
+            case 'INTEGRITY_VIOLATION':
+                return `ALERT: file ${docLabel(d.docId)} was modified outside HyperVault (${d.part || 'record'})`;
             case 'LOGIN_SUCCESS':
                 return `User logged in successfully`;
             case 'LOGIN_FAILED':
@@ -131,7 +141,7 @@ class AuditService {
                 return `WebAuthn passkey enrolled (credential: ${d.credentialId || ''})`;
             case 'WEBAUTHN_REMOVED':
                 return `WebAuthn passkey(s) removed (${d.deleted || 0} credential(s))`;
-            case 'WEBAUTHN_LOGIN_REQUIRED':
+            case 'LOGIN_WEBAUTHN_REQUIRED':
                 return `Password validated — WebAuthn biometric verification required`;
             case 'WEBAUTHN_LOGIN_SUCCESS':
                 return `WebAuthn biometric authentication successful`;
@@ -144,7 +154,7 @@ class AuditService {
             case 'AUDIT_EXPORTED':
                 return `Exported ${d.recordCount || 0} audit logs (${d.format || 'CSV'})`;
             case 'UNAUTHORIZED_ACCESS':
-                return `BLOCKED: Forbidden access to ${d.endpoint || (d.targetDocId ? 'file #' + d.targetDocId : 'resource')} ${d.reason ? '(' + d.reason + ')' : ''}`;
+                return `BLOCKED: Forbidden access to ${d.endpoint || (d.targetDocId ? `file ${docLabel(d.targetDocId)}` : 'resource')} ${d.reason ? '(' + d.reason + ')' : ''}`;
             default:
                 return log.details ? (typeof log.details === 'string' ? log.details : JSON.stringify(log.details)) : '—';
         }

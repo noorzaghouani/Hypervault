@@ -100,8 +100,12 @@ server.listen(PORT, async () => {
     console.log(`\n🛡️  HYPERVAULT [HTTPS] → https://hypervault.com:${PORT}`);
     console.log(`🛡️  Alternative Access  → https://localhost:${PORT}\n`);
     try {
-        await pool.query('SELECT 1');
+        const [upToDate] = await pool.query("SHOW COLUMNS FROM documents LIKE 'metadata_enc'");
         console.log('✅ MySQL connected.\n');
+        if (upToDate.length === 0) {
+            console.error('❌ The database must be updated first. Run: node scripts/migrate.js');
+            process.exit(1);
+        }
         const purged = await SessionModel.cleanupExpired();
         if (purged > 0) console.log(`🧹 Purged ${purged} expired session(s).\n`);
     } catch (err) {

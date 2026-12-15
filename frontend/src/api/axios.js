@@ -16,6 +16,18 @@ export async function initCsrf() {
   } catch {}
 }
 
+// Sends a form that may contain a file. onProgress receives the percentage sent.
+export function sendForm(method, url, form, onProgress) {
+  return api.request({
+    method,
+    url,
+    data: form,
+    timeout: 120000,
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: ({ loaded, total }) => onProgress?.(total ? Math.round((loaded / total) * 100) : 100)
+  })
+}
+
 api.interceptors.request.use(config => {
   if (['post', 'put', 'delete', 'patch'].includes(config.method?.toLowerCase())) {
     config.headers['X-CSRF-Token'] = csrfToken || ''

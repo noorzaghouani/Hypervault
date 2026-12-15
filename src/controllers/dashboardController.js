@@ -1,12 +1,13 @@
 'use strict';
-const pool          = require('../config/db');
-const AuditService  = require('../services/auditService');
-const CryptoService = require('../services/cryptoService');
+const pool            = require('../config/db');
+const DocumentModel   = require('../models/documentModel');
+const AuditService    = require('../services/auditService');
+const DocumentService = require('../services/documentService');
 
-// In-memory 30-second TTL cache for live crypto audit to reduce CPU load under frequent polling
+// Result of the live document checks, kept 30 seconds to reduce CPU load under frequent polling
 let cryptoAuditCache = {
     timestamp: 0,
-    failures: { aesFailures: 0, hmacFailures: 0, rsaFailures: 0 }
+    failures: { documents: 0, aes: 0, hmac: 0, rsa: 0 }
 };
 
 const invalidateCryptoAuditCache = () => {
@@ -55,54 +56,11 @@ const getDashboard = async (req, res) => {
             const inactive = usersList.filter(u => !u.is_active);
 
             // ── 1. Live cryptographic audit (cached for 30 s to spare the CPU) ─────────
-            let { aesFailures, hmacFailures, rsaFailures } = cryptoAuditCache.failures;
-
             if (Date.now() - cryptoAuditCache.timestamp >= 30000) {
-                aesFailures  = 0;
-                hmacFailures = 0;
-                rsaFailures  = 0;
-
-                const [docsForAudit] = await pool.query(`
-                    SELECT d.id, d.title_enc, d.content_enc, d.content_hmac, d.signature, u.public_key
-                    FROM documents d
-                    LEFT JOIN users u ON d.user_id = u.id
-                    ORDER BY d.id DESC LIMIT 50
-                `);
-
-                for (const doc of docsForAudit) {
-                    let decryptedContent = null;
-
-                    // Test AES-256-GCM
-                    try {
-                        CryptoService.decrypt(doc.title_enc);
-                        decryptedContent = CryptoService.decrypt(doc.content_enc);
-                    } catch {
-                        aesFailures++;
-                        hmacFailures++; // A corrupted or modified payload also breaks integrity
-                    }
-
-                    // Test HMAC-SHA256 (Anti-Tamper)
-                    if (decryptedContent !== null && doc.content_hmac) {
-                        const hmacValid = CryptoService.verifyHMAC(decryptedContent, doc.content_hmac);
-                        if (!hmacValid) {
-                            hmacFailures++;
-                        }
-                    }
-
-                    // Test RSA-2048 signature
-                    if (decryptedContent !== null && doc.signature && doc.public_key) {
-                        const rsaValid = CryptoService.verifySignature(decryptedContent, doc.signature, doc.public_key);
-                        if (!rsaValid) {
-                            rsaFailures++;
-                        }
-                    }
-                }
-
-                cryptoAuditCache = {
-                    timestamp: Date.now(),
-                    failures: { aesFailures, hmacFailures, rsaFailures }
-                };
+                const failures = await DocumentService.verify(await DocumentModel.findAll());
+                cryptoAuditCache = { timestamp: Date.now(), failures };
             }
+            const { documents: tamperedDocs, aes: aesFailures, hmac: hmacFailures, rsa: rsaFailures } = cryptoAuditCache.failures;
 
             // ── 2. Access violations (RBAC / IDOR attempts blocked today) ──────────────
             const [rbacRow] = await pool.query(
@@ -186,10 +144,10 @@ const getDashboard = async (req, res) => {
             calculatedScore = Math.max(15, Math.min(100, calculatedScore));
             healthScore = calculatedScore;
 
-            if (aesFailures > 0 || hmacFailures > 0 || rsaFailures > 0) {
+            if (tamperedDocs > 0) {
                 healthLevel   = 'critical';
                 healthBadge   = 'CRITICAL: Data Tampering';
-                healthMessage = `Cryptographic violation detected: ${hmacFailures || aesFailures} database payload(s) altered!`;
+                healthMessage = `Cryptographic violation detected: ${tamperedDocs} document(s) altered!`;
             } else if (locked.length > 0) {
                 healthLevel   = 'warning';
                 healthBadge   = 'WARNING: Account Lockout';
@@ -205,10 +163,10 @@ const getDashboard = async (req, res) => {
             }
 
             // Pending security tasks
-            if (hmacFailures > 0 || rsaFailures > 0) {
+            if (tamperedDocs > 0) {
                 pendingSecurityTasks.push({
-                    title: 'Database Tampering Detected',
-                    subtitle: 'Cryptographic hash / signature mismatch on documents',
+                    title: 'Document Tampering Detected',
+                    subtitle: `${tamperedDocs} document(s) modified outside HyperVault`,
                     priority: 'CRITICAL',
                     priorityClass: 'rose',
                     actionUrl: '/documents'

@@ -10,7 +10,7 @@ import { Users, Plus, RotateCcw, Shield, Eye, EyeOff, X, Lock, Unlock, UserX, Us
 
 const ROLES = [
   { value: 'employee',    label: 'Employee',    color: 'text-teal-700 border-teal-400 bg-teal-50' },
-  { value: 'rh_manager',  label: 'HR Manager',  color: 'text-orange-700 border-orange-400 bg-orange-50' },
+  { value: 'hr_manager',  label: 'HR Manager',  color: 'text-orange-700 border-orange-400 bg-orange-50' },
   { value: 'super_admin', label: 'Super Admin',  color: 'text-violet-700 border-violet-400 bg-violet-50' }
 ]
 

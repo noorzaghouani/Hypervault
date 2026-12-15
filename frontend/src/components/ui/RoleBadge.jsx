@@ -2,7 +2,7 @@ import { ROLE_LABELS } from '../../constants/roles'
 
 const styles = {
   super_admin: 'bg-white border-2 border-emerald-400 text-emerald-800',
-  rh_manager : 'bg-white border-2 border-amber-400 text-amber-800',
+  hr_manager : 'bg-white border-2 border-amber-400 text-amber-800',
   employee   : 'bg-white border-2 border-slate-300 text-slate-700'
 }
 

@@ -4,8 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import api from '../api/axios'
 import { useAuth } from '../contexts/AuthContext'
 import ClassificationBadge from '../components/ui/ClassificationBadge'
+import FileIcon from '../components/ui/FileIcon'
 import Pagination from '../components/ui/Pagination'
-import { Plus, Search, FileText, Calendar, ArrowRight, Lock, Users, Globe } from 'lucide-react'
+import { FILE_TYPES, formatSize } from '../constants/documents'
+import { Plus, Search, FileText, Calendar, ArrowRight, Lock, Users, Globe, ShieldAlert } from 'lucide-react'
 
 const TABS = [
   { id: 'All',         label: 'All' },
@@ -33,7 +35,7 @@ export default function DocumentsPage() {
     if (tab !== 'All') result = result.filter(d => d.classification === tab)
     if (search.trim()) {
       const q = search.toLowerCase()
-      result = result.filter(d => d.title.toLowerCase().includes(q) || d.username?.toLowerCase().includes(q))
+      result = result.filter(d => [d.title, d.fileName, d.username].some(text => text?.toLowerCase().includes(q)))
     }
     return result
   }, [docs, tab, search])
@@ -70,13 +72,6 @@ export default function DocumentsPage() {
     return ''
   }
 
-  // Row icon theme helper matching classification
-  const getDocIconTheme = (classification) => {
-    if (classification === 'PRIVATE')     return 'bg-rose-100 text-rose-600'
-    if (classification === 'SHARED WITH') return 'bg-amber-100 text-amber-600'
-    return 'bg-emerald-100 text-emerald-600'
-  }
-
   return (
     <div className="max-w-6xl space-y-4">
       {/* Header with vibrant CTA */}
@@ -104,7 +99,7 @@ export default function DocumentsPage() {
             type="text"
             value={search}
             onChange={e => handleSearch(e.target.value)}
-            placeholder="Search by title or author…"
+            placeholder="Search by title, file name or author…"
             className="w-full pl-10 pr-4 py-2 rounded-xl border-2 border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#1b3b36] transition-colors"
           />
         </div>
@@ -142,7 +137,8 @@ export default function DocumentsPage() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80">
-                  <th className="text-left px-5 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Title</th>
+                  <th className="text-left px-5 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Document</th>
+                  <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden lg:table-cell">File</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Classification</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden md:table-cell">Author</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden lg:table-cell">Created</th>
@@ -151,20 +147,38 @@ export default function DocumentsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {currentDocs.map(doc => {
-                  const iconTheme = getDocIconTheme(doc.classification)
                   const isAuthor = doc.user_id === user?.id
+
+                  if (doc.tampered) return (
+                    <tr key={doc.id} className="bg-rose-50">
+                      <td colSpan={5} className="px-5 py-3">
+                        <div className="flex items-center gap-3 text-rose-700">
+                          <span className="w-9 h-9 rounded-xl bg-rose-100 flex items-center justify-center flex-shrink-0"><ShieldAlert className="w-4 h-4" /></span>
+                          <div>
+                            <p className="font-bold">Document blocked</p>
+                            <p className="text-[11px]">Modified outside HyperVault</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <Link to={`/documents/${doc.id}`} className="font-bold text-rose-700 underline">Details</Link>
+                      </td>
+                    </tr>
+                  )
 
                   return (
                     <tr key={doc.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
-                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-xs ${iconTheme}`}>
-                            <FileText className="w-4 h-4 stroke-[2.2]" />
+                          <FileIcon type={doc.fileType} />
+                          <div className="min-w-0 max-w-[240px]">
+                            <p className="font-bold text-slate-800 truncate text-xs">{doc.title}</p>
+                            <p className="text-[11px] text-slate-400 truncate">{doc.fileName}</p>
                           </div>
-                          <span className="font-bold text-slate-800 truncate max-w-[240px] text-xs">
-                            {doc.title}
-                          </span>
                         </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 hidden lg:table-cell whitespace-nowrap">
+                        {FILE_TYPES[doc.fileType]?.label} · {formatSize(doc.fileSize)}
                       </td>
                       <td className="px-4 py-3">
                         <ClassificationBadge value={doc.classification} />

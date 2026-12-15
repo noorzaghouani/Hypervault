@@ -42,7 +42,7 @@ const updateRole = async (req, res) => {
         const targetId = parseId(req.params.id);
         if (!targetId) return res.status(400).json({ error: 'Invalid user ID.' });
         const newRole  = req.body.role;
-        const allowed  = ['super_admin', 'rh_manager', 'employee'];
+        const allowed  = ['super_admin', 'hr_manager', 'employee'];
         if (!allowed.includes(newRole)) return res.status(400).json({ error: 'Invalid role.' });
 
         const target = await UserModel.findById(targetId);
@@ -98,7 +98,7 @@ const createUser = async (req, res) => {
     const role     = req.body.role || 'employee';
     const password = req.body.password || '';
 
-    const allowedRoles = ['super_admin', 'rh_manager', 'employee'];
+    const allowedRoles = ['super_admin', 'hr_manager', 'employee'];
     if (!allowedRoles.includes(role))            return res.status(400).json({ error: 'Invalid role.' });
     if (!ValidationService.isValidUsername(username)) return res.status(400).json({ error: 'Username must be 3-30 alphanumeric characters.' });
     if (!ValidationService.isValidEmail(email))  return res.status(400).json({ error: 'Invalid email address.' });
