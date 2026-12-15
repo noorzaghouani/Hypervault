@@ -59,9 +59,9 @@ export default function AuditLogsPage() {
     <div className="max-w-7xl space-y-6">
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-100 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl bg-teal-100 flex items-center justify-center flex-shrink-0">
             <ClipboardList className="w-5 h-5 text-teal-600" />
           </div>
           <div>
@@ -70,7 +70,7 @@ export default function AuditLogsPage() {
           </div>
         </div>
         <button onClick={handleExport}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-[#1b3b36] hover:from-emerald-500 hover:to-teal-700 text-white text-xs font-black shadow-lg shadow-emerald-700/25 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer">
+          className="flex items-center gap-2 px-5 py-2.5 rounded-xl whitespace-nowrap bg-gradient-to-r from-emerald-600 via-teal-600 to-[#1b3b36] hover:from-emerald-500 hover:to-teal-700 text-white text-xs font-black shadow-lg shadow-emerald-700/25 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer">
           <Download className="w-4 h-4 stroke-[2.5]" />
           <span>Export CSV</span>
         </button>
@@ -103,7 +103,7 @@ export default function AuditLogsPage() {
       </div>
 
       {/* Logs table */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">
             <div className="w-7 h-7 border-4 border-teal-500 border-t-transparent rounded-full animate-spin" />
@@ -118,23 +118,25 @@ export default function AuditLogsPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50">
-                  <th className="text-left px-6 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider">Timestamp</th>
+                  <th className="text-left px-4 sm:px-6 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider">Timestamp</th>
                   <th className="text-left px-4 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider">Action</th>
                   <th className="text-left px-4 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider hidden md:table-cell">User</th>
-                  <th className="text-left px-4 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider">Details</th>
+                  <th className="text-left px-4 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider hidden md:table-cell">Details</th>
                   <th className="text-center px-4 py-3.5 text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
                 {filtered.map(log => (
                   <tr key={log.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="px-6 py-3.5 text-xs text-slate-400 whitespace-nowrap">
+                    <td className="px-4 sm:px-6 py-3.5 text-xs text-slate-400 sm:whitespace-nowrap">
                       {new Date(log.timestamp).toLocaleString()}
                     </td>
                     <td className="px-4 py-3.5">
                       <span className={`inline-flex text-[10px] font-bold px-2.5 py-1 rounded-full ${ACTION_COLORS[log.action] || 'bg-slate-100 text-slate-600'}`}>
                         {log.action?.replace(/_/g, ' ')}
                       </span>
+                      <p className="text-xs text-slate-600 mt-1.5 break-words md:hidden">{log.detailsFormatted}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">{log.username || 'Anonymous'}</p>
                     </td>
                     <td className="px-4 py-3.5 hidden md:table-cell">
                       <div>
@@ -142,7 +144,7 @@ export default function AuditLogsPage() {
                         {log.role && <p className="text-[10px] text-slate-400">{ROLE_LABELS[log.role] || log.role}</p>}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600 max-w-[280px] truncate">
+                    <td title={log.detailsFormatted} className="px-4 py-3.5 text-xs text-slate-600 max-w-[280px] xl:max-w-[460px] truncate hidden md:table-cell">
                       {log.detailsFormatted || '—'}
                     </td>
                     <td className="px-4 py-3.5 text-center">
@@ -156,7 +158,7 @@ export default function AuditLogsPage() {
               </tbody>
             </table>
 
-            <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100">
+            <div className="flex items-center justify-between flex-wrap gap-3 px-4 sm:px-6 py-4 border-t border-slate-100">
               <p className="text-xs text-slate-500">
                 Page {pgn.page} of {pgn.totalPages} · {pgn.total} events
               </p>

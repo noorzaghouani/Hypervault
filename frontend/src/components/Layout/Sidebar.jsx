@@ -3,10 +3,10 @@ import { ROLE_LABELS } from '../../constants/roles'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   Shield, LayoutDashboard, FileText, Users,
-  ClipboardList, KeyRound, LogOut, Fingerprint
+  ClipboardList, KeyRound, LogOut, Fingerprint, X
 } from 'lucide-react'
 
-export default function Sidebar() {
+export default function Sidebar({ open, onClose }) {
   const { user, logout } = useAuth()
   const location = useLocation()
   const p = location.pathname
@@ -31,7 +31,7 @@ export default function Sidebar() {
   )
 
   return (
-    <aside className="w-64 min-h-screen bg-[#1b3b36] text-slate-200 flex-shrink-0 flex flex-col shadow-xl select-none">
+    <aside className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#1b3b36] text-slate-200 flex-shrink-0 flex flex-col overflow-y-auto shadow-xl select-none transition-all duration-200 lg:static lg:translate-x-0 lg:visible ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}>
       {/* Brand */}
       <div className="p-6 border-b border-white/10 flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-950/40">
@@ -41,6 +41,9 @@ export default function Sidebar() {
           <p className="font-bold text-white text-base tracking-tight">HYPERVAULT</p>
           <p className="text-[10px] text-[#8db5ae] font-semibold uppercase tracking-widest">Security Portal</p>
         </div>
+        <button type="button" onClick={onClose} aria-label="Close the menu" className="ml-auto p-2 rounded-xl text-[#9ec1ba] hover:bg-white/10 hover:text-white lg:hidden">
+          <X className="w-5 h-5" />
+        </button>
       </div>
 
       {/* User Profile Pill (Modern Ghost & Badge style) */}

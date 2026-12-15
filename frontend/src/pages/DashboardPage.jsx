@@ -362,7 +362,7 @@ export default function DashboardPage() {
 
                 <div className="space-y-1.5">
                   {pendingSecurityTasks.map((t, idx) => (
-                    <div key={idx} className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+                    <Link key={idx} to={t.actionUrl} className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between hover:bg-slate-100 transition-colors">
                       <div className="min-w-0 pr-2">
                         <p className="text-[11px] font-bold text-slate-800 truncate">{t.title}</p>
                         <p className="text-[9.5px] text-slate-500 truncate">{t.subtitle}</p>
@@ -376,7 +376,7 @@ export default function DashboardPage() {
                       }`}>
                         {t.priority}
                       </span>
-                    </div>
+                    </Link>
                   ))}
                   {pendingSecurityTasks.length === 0 && (
                     <p className="text-xs text-slate-400 text-center py-4">All security checks passed.</p>
@@ -480,7 +480,7 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
                 <FileText className="w-5 h-5 text-emerald-700" />
               </div>
               <div>

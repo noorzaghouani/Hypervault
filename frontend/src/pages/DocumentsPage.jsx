@@ -75,7 +75,7 @@ export default function DocumentsPage() {
   return (
     <div className="max-w-6xl space-y-4">
       {/* Header with vibrant CTA */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Document Vault</h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -84,7 +84,7 @@ export default function DocumentsPage() {
         </div>
         <Link
           to="/documents/create"
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-[#1b3b36] hover:from-emerald-500 hover:to-teal-700 text-white text-xs font-black shadow-lg shadow-emerald-600/30 hover:shadow-emerald-600/40 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
+          className="flex items-center gap-2 px-5 py-2.5 rounded-xl whitespace-nowrap bg-gradient-to-r from-emerald-600 via-teal-600 to-[#1b3b36] hover:from-emerald-500 hover:to-teal-700 text-white text-xs font-black shadow-lg shadow-emerald-600/30 hover:shadow-emerald-600/40 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           <span>New Document</span>
@@ -121,7 +121,7 @@ export default function DocumentsPage() {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">
             <div className="w-7 h-7 border-4 border-[#1b3b36] border-t-transparent rounded-full animate-spin" />
@@ -139,7 +139,7 @@ export default function DocumentsPage() {
                 <tr className="border-b border-slate-200 bg-slate-50/80">
                   <th className="text-left px-5 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Document</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden lg:table-cell">File</th>
-                  <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Classification</th>
+                  <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden sm:table-cell">Classification</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden md:table-cell">Author</th>
                   <th className="text-left px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider hidden lg:table-cell">Created</th>
                   <th className="px-5 py-3 text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Action</th>
@@ -171,16 +171,17 @@ export default function DocumentsPage() {
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
                           <FileIcon type={doc.fileType} />
-                          <div className="min-w-0 max-w-[240px]">
+                          <div className="min-w-0 max-w-[150px] sm:max-w-[240px]">
                             <p className="font-bold text-slate-800 truncate text-xs">{doc.title}</p>
                             <p className="text-[11px] text-slate-400 truncate">{doc.fileName}</p>
+                            <div className="mt-1.5 sm:hidden"><ClassificationBadge value={doc.classification} /></div>
                           </div>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-500 hidden lg:table-cell whitespace-nowrap">
                         {FILE_TYPES[doc.fileType]?.label} · {formatSize(doc.fileSize)}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3 hidden sm:table-cell whitespace-nowrap">
                         <ClassificationBadge value={doc.classification} />
                       </td>
                       <td className="px-4 py-3 text-slate-600 hidden md:table-cell">
@@ -215,7 +216,7 @@ export default function DocumentsPage() {
             </table>
 
             {/* Pagination */}
-            <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200">
+            <div className="flex items-center justify-between flex-wrap gap-3 px-5 py-3 border-t border-slate-200">
               <p className="text-xs text-slate-500">
                 Showing {(page - 1) * PER_PAGE + 1}–{Math.min(page * PER_PAGE, filtered.length)} of {filtered.length}
               </p>

@@ -46,7 +46,7 @@ export default function DocumentEditPage() {
       <Toast toasts={toasts} dismiss={dismiss} />
 
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center">
+        <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center flex-shrink-0">
           <FileText className="w-5 h-5 text-amber-600" />
         </div>
         <div>

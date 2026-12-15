@@ -14,7 +14,7 @@ const styles = {
 
 export default function Toast({ toasts, dismiss }) {
   return (
-    <div className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full">
+    <div className="fixed top-4 left-4 right-4 sm:left-auto sm:w-96 z-50 flex flex-col gap-2 pointer-events-none">
       {toasts.map(t => (
         <ToastItem key={t.id} toast={t} dismiss={dismiss} />
       ))}
@@ -29,7 +29,7 @@ function ToastItem({ toast, dismiss }) {
   }, [toast.id, toast.duration, dismiss])
 
   return (
-    <div className={`flex items-start gap-3 p-4 rounded-2xl border shadow-lg shadow-slate-200/50 animate-in slide-in-from-right-full ${styles[toast.type] || styles.info}`}>
+    <div className={`pointer-events-auto flex items-start gap-3 p-4 rounded-2xl border shadow-lg shadow-slate-200/50 animate-in slide-in-from-right-full ${styles[toast.type] || styles.info}`}>
       <span className="flex-shrink-0 mt-0.5">{icons[toast.type] || icons.info}</span>
       <div className="flex-1 min-w-0">
         {toast.title && <p className="text-sm font-bold text-slate-800">{toast.title}</p>}

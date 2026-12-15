@@ -95,7 +95,7 @@ export default function DocumentViewPage() {
           <ArrowLeft className="w-3.5 h-3.5" />
           Back to Documents
         </Link>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center flex-wrap gap-2.5">
           {doc?.aesValid && (
             <a href={`${fileUrl}?download=1`} download
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-black shadow-md shadow-emerald-600/30 transition-all">
@@ -129,11 +129,11 @@ export default function DocumentViewPage() {
       {doc && (
         <>
           {/* Document header */}
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 flex items-start justify-between gap-4">
+          <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 sm:p-6 flex flex-col sm:flex-row items-start justify-between gap-4">
             <div className="flex items-start gap-4 min-w-0">
               <FileIcon type={doc.fileType} className="w-12 h-12" />
               <div className="min-w-0">
-                <h1 className="text-2xl font-extrabold text-slate-900 leading-tight break-words">{doc.title}</h1>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-tight break-words">{doc.title}</h1>
                 <p className="text-sm text-slate-500 mt-1 break-all">{doc.fileName} · {FILE_TYPES[doc.fileType]?.label} · {formatSize(doc.fileSize)}</p>
                 <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-sm text-slate-500 mt-3">
                   <span className="flex items-center gap-1.5">

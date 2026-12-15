@@ -69,7 +69,7 @@ export default function DocumentForm({ initial = {}, currentFile, submitLabel, o
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 space-y-6">
+      <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 sm:p-6 space-y-6">
 
         {/* File */}
         <div>
