@@ -1,9 +1,9 @@
 'use strict';
-const jwt         = require('jsonwebtoken');
-const WebAuthnModel = require('../models/webAuthnModel');
-const SessionModel  = require('../models/sessionModel');
-const AuditService  = require('../services/auditService');
-const UserModel     = require('../models/userModel');
+const jwt            = require('jsonwebtoken');
+const WebAuthnModel  = require('../models/webAuthnModel');
+const AuditService   = require('../services/auditService');
+const SessionService = require('../services/sessionService');
+const UserModel      = require('../models/userModel');
 
 const {
     generateRegistrationOptions,
@@ -23,13 +23,6 @@ const ORIGINS  = [
 
 const getRpId = (req) => {
     return req?.hostname === 'localhost' ? 'localhost' : 'hypervault.com';
-};
-
-const COOKIE_OPTIONS = {
-    httpOnly: true,
-    secure  : true,   // server always runs HTTPS
-    sameSite: 'strict',
-    maxAge  : 24 * 60 * 60 * 1000
 };
 
 const CLEAR_COOKIE_OPTIONS = {
@@ -230,16 +223,13 @@ const loginVerify = async (req, res) => {
         // Charger les informations complètes de l'utilisateur
         const user = await UserModel.findById(userId);
 
-        // Émettre la session JWT complète (même procédure que dans authController.login)
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        const token = jwt.sign(
-            { id: user.id, username: user.username, role: user.role, email: user.email },
-            process.env.JWT_SECRET,
-            { expiresIn: '24h' }
-        );
+        // Le compte a pu être désactivé entre la saisie du mot de passe et l'empreinte
+        if (!user || !user.is_active) {
+            res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
+            await AuditService.log({ action: 'WEBAUTHN_LOGIN_FAILED', userId, details: { reason: 'Account disabled' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
+            return res.status(401).json({ error: 'Invalid credentials.' });
+        }
 
-        await SessionModel.invalidateAll(user.id);
-        await SessionModel.create(user.id, token, expiresAt, req.ip);
         await UserModel.updateLastLogin(user.id, req.ip);
 
         await AuditService.log({
@@ -251,9 +241,9 @@ const loginVerify = async (req, res) => {
             success  : true
         });
 
-        // Effacer le cookie temporaire et émettre le JWT de session
+        // Effacer le cookie temporaire et ouvrir la session (même procédure que dans authController.login)
         res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
-        res.cookie('jwt', token, COOKIE_OPTIONS);
+        await SessionService.open(res, user.id, req.ip);
         res.json({
             success: true,
             user   : { id: user.id, username: user.username, role: user.role, email: user.email }

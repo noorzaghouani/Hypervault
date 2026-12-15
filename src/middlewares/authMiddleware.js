@@ -13,13 +13,13 @@ const requireAuth = async (req, res, next) => {
     if (!token) return res.status(401).json({ error: 'Authentication required. Please log in.' });
 
     try {
-        const payload = jwt.verify(token, process.env.JWT_SECRET);
-        const session = await SessionModel.findByToken(token);
-        if (!session) {
+        jwt.verify(token, process.env.JWT_SECRET);
+        const user = await SessionModel.findActiveUser(token);
+        if (!user) {
             res.clearCookie('jwt', COOKIE_CLEAR_OPTIONS);
             return res.status(401).json({ error: 'Session expired. Please log in again.' });
         }
-        req.user = payload;
+        req.user = user;   // always from the DB, never from the JWT claims
         next();
     } catch {
         res.clearCookie('jwt', COOKIE_CLEAR_OPTIONS);

@@ -19,9 +19,14 @@ class SessionModel {
 
     // ── Validate ──────────────────────────────────────────────────────────────
 
-    static async findByToken(token) {
+    // Returns the session owner as stored in DB right now, or null if the session is
+    // unknown, revoked or expired, or if the account has been disabled
+    static async findActiveUser(token) {
         const [rows] = await pool.execute(
-            'SELECT * FROM sessions WHERE jwt_token = ? AND is_valid = TRUE AND expires_at > NOW()',
+            `SELECT u.id, u.username, u.email, u.role
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.jwt_token = ? AND s.is_valid = TRUE AND s.expires_at > NOW() AND u.is_active = TRUE`,
             [hashToken(token)]
         );
         return rows[0] || null;

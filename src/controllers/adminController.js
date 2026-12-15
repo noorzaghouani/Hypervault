@@ -1,8 +1,10 @@
 'use strict';
 const crypto            = require('crypto');
 const UserModel         = require('../models/userModel');
+const SessionModel      = require('../models/sessionModel');
 const AuditService      = require('../services/auditService');
 const CryptoService     = require('../services/cryptoService');
+const SessionService    = require('../services/sessionService');
 const ValidationService = require('../services/validationService');
 
 // ── Helper: validate numeric route param ──────────────────────────────────────
@@ -43,9 +45,11 @@ const updateRole = async (req, res) => {
         const allowed  = ['super_admin', 'rh_manager', 'employee'];
         if (!allowed.includes(newRole)) return res.status(400).json({ error: 'Invalid role.' });
 
-        // Guard: prevent demoting the last active super_admin
         const target = await UserModel.findById(targetId);
-        if (target && target.role === 'super_admin' && newRole !== 'super_admin') {
+        if (!target) return res.status(404).json({ error: 'User not found.' });
+
+        // Guard: prevent demoting the last active super_admin
+        if (target.role === 'super_admin' && newRole !== 'super_admin') {
             const count = await UserModel.countActiveSuperAdmins();
             if (count <= 1) {
                 return res.status(409).json({ error: 'Cannot demote the last active super_admin.' });
@@ -53,6 +57,7 @@ const updateRole = async (req, res) => {
         }
 
         await UserModel.updateRole(targetId, newRole);
+        if (target.role !== newRole) await SessionModel.invalidateAll(targetId);   // new privileges require a new login
         await AuditService.log({ action: 'ROLE_CHANGED', userId: req.user.id, details: { targetId, newRole }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
         res.json({ success: true, message: `Role updated to ${newRole}.` });
     } catch {
@@ -77,6 +82,7 @@ const toggleActive = async (req, res) => {
         }
 
         await UserModel.setActive(targetId, !target.is_active);
+        if (target.is_active) await SessionModel.invalidateAll(targetId);   // re-enabling must not revive old sessions
         const action = target.is_active ? 'ACCOUNT_DISABLED' : 'ACCOUNT_ENABLED';
         await AuditService.log({ action, userId: req.user.id, details: { targetId }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
         res.json({ success: true, isActive: !target.is_active });
@@ -148,6 +154,11 @@ const resetPassword = async (req, res) => {
 
         await UserModel.updatePassword(targetId, newHash);
         await UserModel.unlock(targetId);
+
+        // Sessions opened with the old password are revoked. An admin resetting their own password
+        // gets a new session, otherwise they would be logged out before reading the temp password.
+        if (targetId === req.user.id) await SessionService.open(res, targetId, req.ip);
+        else await SessionModel.invalidateAll(targetId);
 
         await AuditService.log({ action: 'PASSWORD_RESET', userId: req.user.id, details: { targetUserId: targetId, targetUsername: target.username }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
 

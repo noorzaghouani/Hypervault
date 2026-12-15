@@ -4,6 +4,7 @@ const UserModel         = require('../models/userModel');
 const SessionModel      = require('../models/sessionModel');
 const AuditService      = require('../services/auditService');
 const CryptoService     = require('../services/cryptoService');
+const SessionService    = require('../services/sessionService');
 const ValidationService = require('../services/validationService');
 const WebAuthnModel     = require('../models/webAuthnModel');
 
@@ -12,13 +13,6 @@ const LOCKOUT_THRESHOLD = 5;
 // Dummy Argon2id hash used to normalize response time when user doesn't exist
 // (prevents timing-based account enumeration)
 const DUMMY_HASH = '$argon2id$v=19$m=65536,t=3,p=4$dummysaltdummysalt$dummyhash00000000000000000000000000000000000000000000';
-
-const COOKIE_OPTIONS = {
-    httpOnly: true,
-    secure  : true,   // server always runs HTTPS
-    sameSite: 'strict',
-    maxAge  : 24 * 60 * 60 * 1000
-};
 
 const getIp = (req) => req.ip || req.connection?.remoteAddress || 'unknown';
 const getUA = (req) => req.headers['user-agent'] || 'unknown';
@@ -91,19 +85,11 @@ const login = async (req, res) => {
     }
     // ──────────────────────────────────────────────────────────────────────────
 
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const token = jwt.sign(
-        { id: user.id, username: user.username, role: user.role, email: user.email },
-        process.env.JWT_SECRET,
-        { expiresIn: '24h' }
-    );
-
-    await SessionModel.invalidateAll(user.id);
-    await SessionModel.create(user.id, token, expiresAt, ip);
+    // Logged before the session is opened: no access without an audit trace
     await UserModel.updateLastLogin(user.id, ip);
     await AuditService.log({ action: 'LOGIN_SUCCESS', userId: user.id, ip, userAgent: ua, success: true });
+    await SessionService.open(res, user.id, ip);
 
-    res.cookie('jwt', token, COOKIE_OPTIONS);
     res.json({
         success: true,
         user: { id: user.id, username: user.username, role: user.role, email: user.email }
@@ -154,6 +140,9 @@ const changePassword = async (req, res) => {
     // Hash with Argon2id
     const newHash = await CryptoService.hashPassword(newPwd);
     await UserModel.updatePassword(req.user.id, newHash);
+
+    // Revoke every session, including a stolen copy of this one, and keep the user logged in with a new token
+    await SessionService.open(res, req.user.id, ip);
     await AuditService.log({ action: 'PASSWORD_CHANGED', userId: req.user.id, ip, userAgent: ua, success: true });
 
     res.json({ success: true, message: 'Password changed successfully. Hashed with Argon2id.' });
