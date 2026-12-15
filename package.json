@@ -1,21 +1,23 @@
 {
   "name": "hypervault",
   "version": "1.0.0",
-  "description": "",
+  "private": true,
+  "description": "Encrypted document vault: passkeys, roles, tamper detection and audit trail",
   "main": "src/server.js",
+  "type": "commonjs",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
+    "setup": "node scripts/setup.js",
+    "seed": "node scripts/seed.js",
+    "build": "npm --prefix frontend run build",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "seed": "node scripts/seed.js",
-    "test-crypto": "node scripts/test-crypto.js"
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\""
   },
-  "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
     "@simplewebauthn/server": "^14.2.0",
     "argon2": "^0.45.1",
