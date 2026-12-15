@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import api from '../api/axios'
 import Pagination from '../components/ui/Pagination'
+import { ROLE_LABELS } from '../constants/roles'
 import { ClipboardList, Download, Search, CheckCircle, XCircle } from 'lucide-react'
 
 const ACTION_COLORS = {
@@ -135,7 +136,7 @@ export default function AuditLogsPage() {
                     <td className="px-4 py-3.5 hidden md:table-cell">
                       <div>
                         <p className="text-xs font-semibold text-slate-700">{log.username || 'Anonymous'}</p>
-                        {log.role && <p className="text-[10px] text-slate-400">{log.role}</p>}
+                        {log.role && <p className="text-[10px] text-slate-400">{ROLE_LABELS[log.role] || log.role}</p>}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-600 max-w-[280px] truncate">

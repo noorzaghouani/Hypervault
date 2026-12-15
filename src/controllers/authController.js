@@ -65,10 +65,10 @@ const login = async (req, res) => {
         } catch {}
     }
 
-    // ── WebAuthn Gate : si l'utilisateur a une empreinte enregistrée ──────────
+    // ── WebAuthn gate: the user has a registered passkey ───────────────────────
     const hasPasskey = await WebAuthnModel.hasCredentials(user.id);
     if (hasPasskey) {
-        // Émettre un token temporaire (2 min) pour la phase WebAuthn
+        // Issue a temporary token (2 min) for the WebAuthn step
         const pendingToken = jwt.sign(
             { id: user.id, pendingWebAuthn: true },
             process.env.JWT_SECRET,
@@ -78,10 +78,10 @@ const login = async (req, res) => {
             httpOnly: true,
             sameSite: 'strict',
             secure  : true,   // server always runs HTTPS
-            maxAge  : 2 * 60 * 1000   // 2 minutes maximum pour poser le doigt
+            maxAge  : 2 * 60 * 1000   // 2 minutes to use the fingerprint sensor
         });
         await AuditService.log({ action: 'LOGIN_WEBAUTHN_REQUIRED', userId: user.id, ip, userAgent: ua, success: true });
-        return res.json({ requiresWebAuthn: true, message: 'Mot de passe valide. Vérification biométrique requise.' });
+        return res.json({ requiresWebAuthn: true, message: 'Password accepted. Biometric verification required.' });
     }
     // ──────────────────────────────────────────────────────────────────────────
 

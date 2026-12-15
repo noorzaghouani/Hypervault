@@ -1,6 +1,10 @@
 'use strict';
 const pool = require('../config/db');
 
+// Names shown in the audit page for the roles stored in the database
+const ROLE_LABELS = { super_admin: 'Super Admin', rh_manager: 'HR Manager', employee: 'Employee' };
+const roleLabel   = (role) => ROLE_LABELS[role] || role || '';
+
 class AuditService {
 
     // ── Write log ─────────────────────────────────────────────────────────────
@@ -86,9 +90,9 @@ class AuditService {
 
         switch (log.action) {
             case 'DOCUMENT_CREATED':
-                return `Created file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${d.sharedWith}` : ''}]`;
+                return `Created file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
             case 'DOCUMENT_UPDATED':
-                return `Modified file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${d.sharedWith}` : ''}]`;
+                return `Modified file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''} [${d.classification || 'PRIVATE'}${d.sharedWith && d.sharedWith !== 'all' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
             case 'DOCUMENT_DELETED':
                 return `Deleted file #${d.docId || ''} ${d.title ? '"' + d.title + '"' : ''}`;
             case 'DOCUMENT_VIEWED':
@@ -106,7 +110,7 @@ class AuditService {
             case 'PASSWORD_RESET':
                 return `Admin reset password for user "${d.targetUsername || d.targetUserId || ''}"`;
             case 'ROLE_CHANGED':
-                return `Changed role of user #${d.targetId || ''} to [${d.newRole || ''}]`;
+                return `Changed role of user #${d.targetId || ''} to [${roleLabel(d.newRole)}]`;
             case 'ACCOUNT_LOCKED':
                 return `Account locked after 5 failed attempts`;
             case 'ACCOUNT_LOCKED_ATTEMPT':
@@ -118,7 +122,7 @@ class AuditService {
             case 'ACCOUNT_ENABLED':
                 return `Account re-enabled for user #${d.targetId || ''}`;
             case 'USER_CREATED':
-                return `Created user "${d.username || ''}" as [${d.role || ''}]`;
+                return `Created user "${d.username || ''}" as [${roleLabel(d.role)}]`;
             case 'USER_CREATION_FAILED':
                 return `Failed user creation: ${d.reason || ''}`;
             case 'WEBAUTHN_REGISTER_INIT':

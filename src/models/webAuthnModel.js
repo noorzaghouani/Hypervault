@@ -7,7 +7,7 @@ const activeChallenges = new Map();
 
 class WebAuthnModel {
 
-    // ── Challenge temporaire (stocké pendant la vérification) ─────────────────
+    // ── Temporary challenge (kept during the verification) ─────────────────────
 
     static async saveChallenge(userId, challenge) {
         if (!activeChallenges.has(userId)) activeChallenges.set(userId, []);
@@ -31,7 +31,7 @@ class WebAuthnModel {
             return null;
         }
 
-        // Return custom verifier function natively supported by @simplewebauthn v7
+        // Return custom verifier function natively supported by @simplewebauthn
         // allowing any valid unexpired challenge generated for this user to be accepted
         const verifier = (incomingChallenge) => {
             const list = activeChallenges.get(userId) || [];
@@ -58,7 +58,7 @@ class WebAuthnModel {
         await pool.execute('UPDATE users SET webauthn_challenge = NULL WHERE id = ?', [userId]);
     }
 
-    // ── Credentials enregistrés ───────────────────────────────────────────────
+    // ── Registered credentials ─────────────────────────────────────────────────
 
     static async saveCredential({ userId, credentialId, publicKey, counter, transports }) {
         await pool.execute(

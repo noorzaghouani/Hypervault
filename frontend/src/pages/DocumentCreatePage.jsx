@@ -10,7 +10,7 @@ const CLASSIFICATIONS = ['PRIVATE', 'SHARED WITH', 'PUBLIC']
 const SHARE_TARGETS   = [
   { value: 'all',         label: 'All roles' },
   { value: 'super_admin', label: 'Super Admins only' },
-  { value: 'rh_manager',  label: 'RH Managers only' },
+  { value: 'rh_manager',  label: 'HR Managers only' },
   { value: 'employee',    label: 'Employees only' }
 ]
 

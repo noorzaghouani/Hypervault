@@ -233,7 +233,7 @@ export default function DashboardPage() {
           {/* Row 1: Cryptographic Vault Health (2/3) + Security Calendar (1/3) */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
 
-            {/* Cryptographic Vault Health Card — Dynamique selon healthLevel */}
+            {/* Cryptographic Vault Health Card (changes with healthLevel) */}
             <div className={`lg:col-span-2 text-white rounded-xl p-3.5 shadow-xs flex flex-col justify-between relative overflow-hidden transition-all duration-500 ${
               isCritical
                 ? 'bg-gradient-to-br from-[#3b0d0d] via-[#2d0a0a] to-[#1c0505] border-2 border-rose-500/80 shadow-lg shadow-rose-950/40'
@@ -287,7 +287,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* 5 Security Pillar Cards (Dynamiques individuellement) */}
+              {/* 5 Security Pillar Cards (each with its own status) */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-0.5">
                 {Object.values(pillarsList).map((pillar) => {
                   const isPillarCritical = pillar.level === 'critical'
@@ -476,7 +476,7 @@ export default function DashboardPage() {
           </div>
         </>
       ) : (
-        /* Non-SuperAdmin View (Employee & RH Manager) */
+        /* Non-SuperAdmin View (Employee & HR Manager) */
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
             <div className="flex items-center gap-3 mb-3">

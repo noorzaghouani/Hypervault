@@ -54,7 +54,7 @@ const getDashboard = async (req, res) => {
             const locked   = usersList.filter(u => u.locked_until && new Date(u.locked_until) > new Date());
             const inactive = usersList.filter(u => !u.is_active);
 
-            // ── 1. Audit cryptographique en direct (avec cache 30s pour préserver le CPU) ───
+            // ── 1. Live cryptographic audit (cached for 30 s to spare the CPU) ─────────
             let { aesFailures, hmacFailures, rsaFailures } = cryptoAuditCache.failures;
 
             if (Date.now() - cryptoAuditCache.timestamp >= 30000) {
@@ -78,7 +78,7 @@ const getDashboard = async (req, res) => {
                         decryptedContent = CryptoService.decrypt(doc.content_enc);
                     } catch {
                         aesFailures++;
-                        hmacFailures++; // Si le payload est corrompu/modifié, l'intégrité est violée
+                        hmacFailures++; // A corrupted or modified payload also breaks integrity
                     }
 
                     // Test HMAC-SHA256 (Anti-Tamper)
@@ -89,7 +89,7 @@ const getDashboard = async (req, res) => {
                         }
                     }
 
-                    // Test Signature RSA-2048
+                    // Test RSA-2048 signature
                     if (decryptedContent !== null && doc.signature && doc.public_key) {
                         const rsaValid = CryptoService.verifySignature(decryptedContent, doc.signature, doc.public_key);
                         if (!rsaValid) {
@@ -104,14 +104,14 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // ── 2. Audit des violations d'accès (RBAC / IDOR bloqués aujourd'hui) ───
+            // ── 2. Access violations (RBAC / IDOR attempts blocked today) ──────────────
             const [rbacRow] = await pool.query(
                 "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'UNAUTHORIZED_ACCESS' AND DATE(timestamp) = CURDATE()"
             );
             const rbacViolations = rbacRow[0].c;
 
-            // ── 3. Configuration dynamique des 5 Piliers ───────────────────────────
-            // Pilier AES
+            // ── 3. Live status of the 5 pillars ────────────────────────────────────────
+            // AES pillar
             if (aesFailures > 0) {
                 pillars.aes = {
                     name: 'AES-256-GCM',
@@ -122,7 +122,7 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // Pilier HMAC
+            // HMAC pillar
             if (hmacFailures > 0) {
                 pillars.hmac = {
                     name: 'HMAC-SHA256',
@@ -133,7 +133,7 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // Pilier RSA
+            // RSA pillar
             if (rsaFailures > 0) {
                 pillars.rsa = {
                     name: 'RSA-2048',
@@ -144,7 +144,7 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // Pilier Zero Trust (comptes verrouillés)
+            // Zero Trust pillar (locked accounts)
             if (locked.length > 0) {
                 pillars.zeroTrust = {
                     name: 'Zero Trust',
@@ -163,7 +163,7 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // Pilier RBAC (violations de droits)
+            // RBAC pillar (permission violations)
             if (rbacViolations > 0) {
                 pillars.rbac = {
                     name: 'RBAC Matrix',
@@ -174,7 +174,7 @@ const getDashboard = async (req, res) => {
                 };
             }
 
-            // ── 4. Calcul dynamique du Health Score et du niveau global ─────────────
+            // ── 4. Health score and overall level ──────────────────────────────────────
             let calculatedScore = 100;
             if (aesFailures > 0)  calculatedScore -= 35;
             if (hmacFailures > 0) calculatedScore -= 30;
@@ -204,7 +204,7 @@ const getDashboard = async (req, res) => {
                 healthMessage = 'Security posture degraded • Maintenance advised';
             }
 
-            // Tâches de sécurité en attente
+            // Pending security tasks
             if (hmacFailures > 0 || rsaFailures > 0) {
                 pendingSecurityTasks.push({
                     title: 'Database Tampering Detected',

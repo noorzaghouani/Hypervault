@@ -22,11 +22,11 @@ export function AuthProvider({ children }) {
   const login = async (identifier, password) => {
     await initCsrf()
     const res = await api.post('/auth/login', { email: identifier, password })
-    // Si WebAuthn requis, on ne met pas encore l'utilisateur en contexte
+    // If a passkey is required, the user is not signed in yet
     if (!res.data.requiresWebAuthn) {
       setUser(res.data.user)
     }
-    return res.data   // Retourne tout : { user } ou { requiresWebAuthn: true }
+    return res.data   // Returns everything: { user } or { requiresWebAuthn: true }
   }
 
   const logout = async () => {

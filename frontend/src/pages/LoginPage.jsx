@@ -12,15 +12,15 @@ export default function LoginPage() {
   const [error, setError]           = useState('')
   const [loading, setLoading]       = useState(false)
 
-  // ── État WebAuthn (Étape 2 après mot de passe validé) ─────────────────────
-  const [webAuthnStep, setWebAuthnStep]     = useState(false)  // true = passer à l'écran biométrie
-  const [webAuthnBusy, setWebAuthnBusy]     = useState(false)  // true = attente téléphone
+  // ── WebAuthn state (step 2, once the password is accepted) ─────────────────
+  const [webAuthnStep, setWebAuthnStep]     = useState(false)  // true = show the biometric screen
+  const [webAuthnBusy, setWebAuthnBusy]     = useState(false)  // true = waiting for the phone
   const [webAuthnError, setWebAuthnError]   = useState('')
 
   const { login, setUser } = useAuth()
   const navigate = useNavigate()
 
-  // ── ÉTAPE 1 : Connexion avec mot de passe ─────────────────────────────────
+  // ── STEP 1: password sign-in ───────────────────────────────────────────────
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
@@ -28,35 +28,35 @@ export default function LoginPage() {
     try {
       const result = await login(identifier, password)
       if (result?.requiresWebAuthn) {
-        // Mot de passe correct, mais WebAuthn requis → passer à l'écran 2
+        // Password accepted, but a passkey is required → go to screen 2
         setWebAuthnStep(true)
       } else {
         navigate('/dashboard', { replace: true })
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Échec de connexion. Vérifiez vos identifiants.')
+      setError(err.response?.data?.error || 'Sign-in failed. Check your credentials.')
     } finally {
       setLoading(false)
     }
   }
 
-  // ── ÉTAPE 2 : Vérification biométrique WebAuthn ───────────────────────────
+  // ── STEP 2: WebAuthn biometric verification ────────────────────────────────
   const handleWebAuthn = useCallback(async () => {
     setWebAuthnError('')
     setWebAuthnBusy(true)
     try {
-      // 1. Demander le challenge au serveur (utilise le cookie jwt_pending)
+      // 1. Ask the server for the challenge (uses the jwt_pending cookie)
       const optRes = await api.post('/auth/webauthn/login-options')
       const options = optRes.data
 
-      // 2. Déclencher la fenêtre native du navigateur (QR Code → téléphone → empreinte)
-      const authResp = await startAuthentication(options)
+      // 2. Open the browser's native prompt (QR code → phone → fingerprint)
+      const authResp = await startAuthentication({ optionsJSON: options })
 
-      // 3. Vérifier la signature côté serveur → délivrance du cookie JWT
+      // 3. Verify the signature on the server, which opens the session
       const verifyRes = await api.post('/auth/webauthn/login-verify', authResp)
       const { user } = verifyRes.data
 
-      // 4. Mettre à jour le contexte auth et rediriger
+      // 4. Update the auth context and redirect
       setUser(user)
       navigate('/dashboard', { replace: true })
     } catch (err) {
@@ -72,7 +72,7 @@ export default function LoginPage() {
     }
   }, [navigate, setUser])
 
-  // Lancer automatiquement WebAuthn dès l'arrivée sur l'écran 2
+  // Start WebAuthn automatically when screen 2 appears
   useEffect(() => {
     if (webAuthnStep) {
       handleWebAuthn()
@@ -84,7 +84,7 @@ export default function LoginPage() {
       <div className="w-full max-w-5xl bg-white rounded-3xl shadow-2xl overflow-hidden flex flex-col md:flex-row border border-slate-200">
 
         {/* ════════════════════════════════════════════════════════════════ */}
-        {/* GAUCHE : COFFRE-FORT FOREST GREEN #1b3b36                      */}
+        {/* LEFT: FOREST GREEN VAULT #1b3b36                               */}
         {/* ════════════════════════════════════════════════════════════════ */}
         <div className="md:w-7/12 bg-[#1b3b36] p-8 lg:p-10 text-white flex flex-col justify-between relative overflow-hidden">
           <div className="absolute -right-20 -top-20 w-80 h-80 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
@@ -135,7 +135,7 @@ export default function LoginPage() {
 
           <div className="relative z-10 grid grid-cols-3 gap-2.5 pt-3 border-t border-emerald-900/60">
             <div className="bg-black/30 border border-emerald-400/40 rounded-xl py-2.5 px-1 text-center">
-              <p className="text-[10px] font-black text-emerald-300 tracking-wider">AUTHENTIFICATION</p>
+              <p className="text-[10px] font-black text-emerald-300 tracking-wider">AUTHENTICATION</p>
             </div>
             <div className="bg-black/30 border border-rose-400/40 rounded-xl py-2.5 px-1 text-center">
               <p className="text-[10px] font-black text-rose-300 tracking-wider">AUTHORIZATION</p>
@@ -147,16 +147,16 @@ export default function LoginPage() {
         </div>
 
         {/* ════════════════════════════════════════════════════════════════ */}
-        {/* DROITE : FORMULAIRE (Étape 1 Mot de passe OU Étape 2 WebAuthn) */}
+        {/* RIGHT: FORM (step 1 password OR step 2 WebAuthn)               */}
         {/* ════════════════════════════════════════════════════════════════ */}
         <div className="md:w-5/12 p-8 lg:p-10 bg-white flex flex-col justify-center">
           <div className="max-w-sm w-full mx-auto">
 
-            {/* ── ÉCRAN 1 : Formulaire de connexion ── */}
+            {/* ── SCREEN 1: sign-in form ── */}
             {!webAuthnStep && (
               <>
                 <div className="mb-6">
-                  <h2 className="text-2xl font-black text-slate-900 tracking-tight">Connexion Corporate</h2>
+                  <h2 className="text-2xl font-black text-slate-900 tracking-tight">Corporate Sign-In</h2>
                 </div>
 
                 {error && (
@@ -169,21 +169,21 @@ export default function LoginPage() {
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Identifiant ou Email
+                      Username or Email
                     </label>
                     <input
                       type="text"
                       value={identifier}
                       onChange={e => setIdentifier(e.target.value)}
                       required
-                      placeholder="username or mail"
+                      placeholder="username or email"
                       className="w-full px-4 py-3 rounded-xl border-2 border-slate-200 text-xs text-slate-900 bg-slate-50 font-semibold focus:outline-none focus:border-[#1b3b36] focus:bg-white transition-all"
                     />
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Mot de Passe Maître
+                      Master Password
                     </label>
                     <div className="relative">
                       <input
@@ -212,11 +212,11 @@ export default function LoginPage() {
                     {loading ? (
                       <>
                         <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>Déverrouillage en cours…</span>
+                        <span>Unlocking…</span>
                       </>
                     ) : (
                       <>
-                        <span>Déverrouiller le Coffre-Fort</span>
+                        <span>Unlock the Vault</span>
                         <ArrowRight className="w-4 h-4 stroke-[2.5]" />
                       </>
                     )}
@@ -225,11 +225,11 @@ export default function LoginPage() {
               </>
             )}
 
-            {/* ── ÉCRAN 2 : Vérification biométrique WebAuthn ── */}
+            {/* ── SCREEN 2: WebAuthn biometric verification ── */}
             {webAuthnStep && (
               <div className="flex flex-col items-center text-center gap-6">
 
-                {/* Indicateur animé */}
+                {/* Animated indicator */}
                 <div className={`w-24 h-24 rounded-full flex items-center justify-center shadow-xl ${webAuthnBusy ? 'bg-emerald-100 animate-pulse' : webAuthnError ? 'bg-rose-100' : 'bg-emerald-500'}`}>
                   {webAuthnBusy ? (
                     <Fingerprint className="w-12 h-12 text-emerald-600" />
@@ -240,7 +240,7 @@ export default function LoginPage() {
                   )}
                 </div>
 
-                {/* Texte état */}
+                {/* Status text */}
                 <div>
                   <h2 className="text-xl font-black text-slate-900">
                     {webAuthnBusy ? 'Waiting for your smartphone…' : webAuthnError ? 'Verification Failed' : 'Biometric Verification'}
@@ -254,7 +254,7 @@ export default function LoginPage() {
                   </p>
                 </div>
 
-                {/* Icônes d'indication */}
+                {/* Step icons */}
                 {webAuthnBusy && (
                   <div className="flex items-center gap-3 text-xs text-slate-400 font-semibold">
                     <div className="flex items-center gap-1.5">
@@ -274,7 +274,7 @@ export default function LoginPage() {
                   </div>
                 )}
 
-                {/* Bouton Relancer */}
+                {/* Restart button */}
                 {!webAuthnBusy && (
                   <div className="flex flex-col gap-2 w-full">
                     <button
@@ -293,7 +293,7 @@ export default function LoginPage() {
                   </div>
                 )}
 
-                {/* Badge sécurité */}
+                {/* Security badge */}
                 <div className="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700 tracking-wide">
                   🔒 FIDO2 / WebAuthn W3C — AAL2 Standard
                 </div>

@@ -56,7 +56,7 @@ export default function WebAuthnSetupPage() {
       setConfirming(null)
 
       // 2. Trigger native browser WebAuthn prompt (QR Code + Bluetooth to phone)
-      const attResp = await startRegistration(options)
+      const attResp = await startRegistration({ optionsJSON: options })
 
       // 3. Send phone response for verification and storage
       await api.post('/auth/webauthn/register-verify', attResp)

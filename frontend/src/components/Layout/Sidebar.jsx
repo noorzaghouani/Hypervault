@@ -1,4 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
+import { ROLE_LABELS } from '../../constants/roles'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   Shield, LayoutDashboard, FileText, Users,
@@ -51,7 +52,7 @@ export default function Sidebar() {
           <p className="text-sm font-semibold text-white truncate">{user?.username}</p>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-emerald-300 border border-white/15 mt-0.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            {user?.role?.replace('_', ' ')}
+            {ROLE_LABELS[user?.role] || user?.role}
           </span>
         </div>
       </div>

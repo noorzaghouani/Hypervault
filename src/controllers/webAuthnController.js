@@ -1,5 +1,6 @@
 'use strict';
 const jwt            = require('jsonwebtoken');
+const { ALLOWED_ORIGINS } = require('../config/origins');
 const WebAuthnModel  = require('../models/webAuthnModel');
 const AuditService   = require('../services/auditService');
 const SessionService = require('../services/sessionService');
@@ -11,15 +12,12 @@ const {
     generateAuthenticationOptions,
     verifyAuthenticationResponse,
 } = require('@simplewebauthn/server');
+const { COSEALG } = require('@simplewebauthn/server/helpers');
 
-const RP_NAME  = 'HyperVault Security Portal';
-const ORIGINS  = [
-    'https://hypervault.com:3000',
-    'https://hypervault.com',
-    'https://localhost:3000',
-    'http://localhost:3000',
-    'http://localhost:5173'
-];
+const RP_NAME = 'HyperVault Security Portal';
+
+// Stable algorithms only: by default the library also offers ML-DSA, still experimental in Node.js
+const ALGORITHMS = [COSEALG.EdDSA, COSEALG.ES256, COSEALG.RS256];
 
 const getRpId = (req) => {
     return req?.hostname === 'localhost' ? 'localhost' : 'hypervault.com';
@@ -31,16 +29,16 @@ const CLEAR_COOKIE_OPTIONS = {
     sameSite: 'strict'
 };
 
-// Vérifie la réponse du smartphone (enregistrement ou connexion). La librairie lève une exception
-// si elle est invalide (challenge, origine, compteur, empreinte absente…) : c'est un refus à
-// journaliser avec sa raison, pas une erreur serveur.
+// Verifies the phone's response (registration or login). The library throws when it is invalid
+// (challenge, origin, counter, missing fingerprint…): that is a refusal to log with its reason,
+// not a server error.
 const verifyResponse = async (verify, req, options) => {
     try {
         return await verify({
             response               : req.body,
-            expectedOrigin         : ORIGINS,
+            expectedOrigin         : ALLOWED_ORIGINS,
             expectedRPID           : [getRpId(req), 'hypervault.com', 'localhost'],
-            requireUserVerification: true,   // Empreinte, visage ou code PIN obligatoire
+            requireUserVerification: true,   // Fingerprint, face or PIN required
             ...options,
         });
     } catch (err) {
@@ -48,34 +46,33 @@ const verifyResponse = async (verify, req, options) => {
     }
 };
 
-// ── Middleware : vérifie le token "en attente" après vérification du mot de passe ──
+// ── Middleware: checks the "pending" token issued once the password is accepted ───
 const requirePendingAuth = (req, res, next) => {
     const token = req.cookies?.jwt_pending;
-    if (!token) return res.status(401).json({ error: 'Veuillez d\'abord valider votre mot de passe.' });
+    if (!token) return res.status(401).json({ error: 'Please confirm your password first.' });
     try {
         const payload = jwt.verify(token, process.env.JWT_SECRET);
-        if (!payload.pendingWebAuthn) return res.status(401).json({ error: 'Session invalide.' });
+        if (!payload.pendingWebAuthn) return res.status(401).json({ error: 'Invalid session.' });
         req.pendingUser = payload;
         next();
     } catch {
         res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
-        return res.status(401).json({ error: 'Session expirée. Veuillez vous reconnecter.' });
+        return res.status(401).json({ error: 'Session expired. Please log in again.' });
     }
 };
 
 // ── POST /api/auth/webauthn/register-options ──────────────────────────────────
-// Génère les options d'enregistrement d'un nouveau Passkey pour un utilisateur connecté
+// Builds the options to register a new passkey for the logged-in user
 const registerOptions = async (req, res) => {
     try {
         const userId = req.user.id;
         const user   = await UserModel.findById(userId);
-        if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+        if (!user) return res.status(404).json({ error: 'User not found.' });
 
-        // Récupérer les credentials déjà enregistrés (pour les exclure)
+        // Passkeys already registered, so the same phone cannot be enrolled twice
         const existingCreds = await WebAuthnModel.findByUserId(userId);
         const excludeCredentials = existingCreds.map(c => ({
-            id       : Buffer.from(c.credential_id, 'base64url'),
-            type     : 'public-key',
+            id        : c.credential_id,
             transports: c.transports ? c.transports.split(',') : [],
         }));
 
@@ -86,15 +83,16 @@ const registerOptions = async (req, res) => {
             userName   : user.username,
             userDisplayName: user.username,
             attestationType: 'none',
+            supportedAlgorithmIDs: ALGORITHMS,
             excludeCredentials,
             authenticatorSelection: {
-                authenticatorAttachment: 'cross-platform', // Force l'invite Smartphone (QR Code / Bluetooth)
-                userVerification       : 'required',       // Empreinte, visage ou code PIN obligatoire
-                residentKey            : 'preferred',      // Indispensable pour Android Google Password Manager
+                authenticatorAttachment: 'cross-platform', // Forces the smartphone prompt (QR code / Bluetooth)
+                userVerification       : 'required',       // Fingerprint, face or PIN required
+                residentKey            : 'preferred',      // Needed by Google Password Manager on Android
             },
         });
 
-        // Stocker le challenge en DB pour la vérification ultérieure
+        // Store the challenge for the verification step
         await WebAuthnModel.saveChallenge(userId, options.challenge);
 
         await AuditService.log({
@@ -109,19 +107,22 @@ const registerOptions = async (req, res) => {
         res.json(options);
     } catch (err) {
         console.error('WebAuthn registerOptions error:', err.message);
-        res.status(500).json({ error: 'Impossible de générer les options d\'enregistrement.' });
+        res.status(500).json({ error: 'Unable to generate registration options.' });
     }
 };
 
 // ── POST /api/auth/webauthn/register-verify ───────────────────────────────────
-// Vérifie la réponse du smartphone et enregistre la clé publique en base
+// Verifies the phone's response and stores the public key
 const registerVerify = async (req, res) => {
     try {
         const userId = req.user.id;
         const expectedChallenge = await WebAuthnModel.getChallenge(userId);
-        if (!expectedChallenge) return res.status(400).json({ error: 'Aucun challenge en cours. Recommencez.' });
+        if (!expectedChallenge) return res.status(400).json({ error: 'No active challenge. Please start again.' });
 
-        const { verified, registrationInfo, reason } = await verifyResponse(verifyRegistrationResponse, req, { expectedChallenge });
+        const { verified, registrationInfo, reason } = await verifyResponse(verifyRegistrationResponse, req, {
+            expectedChallenge,
+            supportedAlgorithmIDs: ALGORITHMS,
+        });
 
         await WebAuthnModel.clearChallenge(userId);
 
@@ -130,12 +131,15 @@ const registerVerify = async (req, res) => {
             return res.status(400).json({ error: 'Passkey not registered. Confirm with your fingerprint, face or screen lock PIN, then try again.' });
         }
 
-        const { credentialID, credentialPublicKey, counter } = registrationInfo;
-        const credentialId = Buffer.from(credentialID).toString('base64url');
-        const publicKey    = Buffer.from(credentialPublicKey).toString('base64');
-        const transports   = req.body.response?.transports?.join(',') || '';
+        const { id: credentialId, publicKey, counter, transports } = registrationInfo.credential;
 
-        await WebAuthnModel.saveCredential({ userId, credentialId, publicKey, counter, transports });
+        await WebAuthnModel.saveCredential({
+            userId,
+            credentialId,
+            publicKey : Buffer.from(publicKey).toString('base64'),
+            counter,
+            transports: Array.isArray(transports) ? transports.join(',') : ''
+        });
 
         await AuditService.log({
             action   : 'WEBAUTHN_REGISTERED',
@@ -146,29 +150,26 @@ const registerVerify = async (req, res) => {
             success  : true
         });
 
-        res.json({ success: true, message: 'Empreinte biométrique enregistrée avec succès !' });
+        res.json({ success: true, message: 'Passkey registered successfully.' });
     } catch (err) {
         console.error('WebAuthn registerVerify error:', err.message);
-        res.status(500).json({ error: 'Erreur lors de l\'enregistrement biométrique.' });
+        res.status(500).json({ error: 'Passkey registration failed.' });
     }
 };
 
 // ── POST /api/auth/webauthn/login-options ─────────────────────────────────────
-// Appelé après validation du mot de passe — génère le challenge à signer par le téléphone
+// Called once the password is accepted: builds the challenge to be signed by the phone
 const loginOptions = async (req, res) => {
     try {
         const userId = req.pendingUser.id;
         const userCreds = await WebAuthnModel.findByUserId(userId);
 
         if (userCreds.length === 0) {
-            return res.status(400).json({ error: 'Aucune empreinte enregistrée pour ce compte.' });
+            return res.status(400).json({ error: 'No passkey registered for this account.' });
         }
 
         const allowCredentials = userCreds.map(c => {
-            const cred = {
-                id  : Buffer.from(c.credential_id, 'base64url'),
-                type: 'public-key',
-            };
+            const cred = { id: c.credential_id };
             if (c.transports) {
                 // Keep hybrid/ble/usb/nfc for cross-platform smartphone auth; avoid forcing 'internal'
                 const tList = c.transports.split(',').filter(t => t !== 'internal');
@@ -179,7 +180,7 @@ const loginOptions = async (req, res) => {
 
         const options = await generateAuthenticationOptions({
             rpID            : getRpId(req),
-            userVerification: 'required',   // Empreinte, visage ou code PIN obligatoire
+            userVerification: 'required',   // Fingerprint, face or PIN required
             allowCredentials,
         });
 
@@ -193,26 +194,26 @@ const loginOptions = async (req, res) => {
 };
 
 // ── POST /api/auth/webauthn/login-verify ──────────────────────────────────────
-// Vérifie la signature biométrique et délivre le cookie JWT de session
+// Verifies the passkey signature and opens the session
 const loginVerify = async (req, res) => {
     try {
         const userId = req.pendingUser.id;
         const expectedChallenge = await WebAuthnModel.getChallenge(userId);
         if (!expectedChallenge) return res.status(400).json({ error: 'No active challenge found.' });
 
-        // Retrouver le credential en DB via son ID
-        const dbCred = await WebAuthnModel.findByCredentialId(req.body.id);
+        // Find the stored credential by its ID
+        const dbCred = await WebAuthnModel.findByCredentialId(req.body.id || '');
         if (!dbCred || dbCred.user_id !== userId) {
             return res.status(401).json({ error: 'Unrecognized credential.' });
         }
 
         const { verified, authenticationInfo, reason } = await verifyResponse(verifyAuthenticationResponse, req, {
             expectedChallenge,
-            authenticator: {
-                credentialID        : Buffer.from(dbCred.credential_id, 'base64url'),
-                credentialPublicKey : Buffer.from(dbCred.credential_public_key, 'base64'),
-                counter             : dbCred.counter,
-                transports          : dbCred.transports ? dbCred.transports.split(',') : [],
+            credential: {
+                id        : dbCred.credential_id,
+                publicKey : Buffer.from(dbCred.credential_public_key, 'base64'),
+                counter   : dbCred.counter,
+                transports: dbCred.transports ? dbCred.transports.split(',') : [],
             },
         });
 
@@ -223,13 +224,13 @@ const loginVerify = async (req, res) => {
             return res.status(401).json({ error: 'Biometric verification failed.' });
         }
 
-        // Mettre à jour le compteur anti-clonage
+        // Update the anti-cloning counter
         await WebAuthnModel.updateCounter(dbCred.credential_id, authenticationInfo.newCounter);
 
-        // Charger les informations complètes de l'utilisateur
+        // Load the full user record
         const user = await UserModel.findById(userId);
 
-        // Le compte a pu être désactivé entre la saisie du mot de passe et l'empreinte
+        // The account may have been disabled between the password and the fingerprint
         if (!user || !user.is_active) {
             res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
             await AuditService.log({ action: 'WEBAUTHN_LOGIN_FAILED', userId, details: { reason: 'Account disabled' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
@@ -247,7 +248,7 @@ const loginVerify = async (req, res) => {
             success  : true
         });
 
-        // Effacer le cookie temporaire et ouvrir la session (même procédure que dans authController.login)
+        // Clear the pending cookie and open the session (same steps as authController.login)
         res.clearCookie('jwt_pending', CLEAR_COOKIE_OPTIONS);
         await SessionService.open(res, user.id, req.ip);
         res.json({
@@ -256,12 +257,12 @@ const loginVerify = async (req, res) => {
         });
     } catch (err) {
         console.error('WebAuthn loginVerify error:', err.message);
-        res.status(500).json({ error: 'Erreur lors de la vérification biométrique.' });
+        res.status(500).json({ error: 'Biometric verification error.' });
     }
 };
 
 // ── GET /api/auth/webauthn/status ─────────────────────────────────────────────
-// Retourne si l'utilisateur a un passkey enregistré
+// Tells whether the user has a registered passkey
 const status = async (req, res) => {
     try {
         const creds = await WebAuthnModel.findByUserId(req.user.id);
@@ -271,12 +272,12 @@ const status = async (req, res) => {
             createdAt: creds[0]?.created_at || null
         });
     } catch {
-        res.status(500).json({ error: 'Erreur lors de la récupération du statut.' });
+        res.status(500).json({ error: 'Failed to retrieve passkey status.' });
     }
 };
 
 // ── DELETE /api/auth/webauthn/remove ──────────────────────────────────────────
-// Supprime tous les passkeys d'un utilisateur
+// Removes every passkey of the user
 const remove = async (req, res) => {
     try {
         const deleted = await WebAuthnModel.deleteByUserId(req.user.id);
@@ -288,9 +289,9 @@ const remove = async (req, res) => {
             details  : { deleted },
             success  : true
         });
-        res.json({ success: true, message: `${deleted} passkey(s) supprimé(s).` });
+        res.json({ success: true, message: `${deleted} passkey(s) removed.` });
     } catch {
-        res.status(500).json({ error: 'Erreur lors de la suppression.' });
+        res.status(500).json({ error: 'Failed to remove passkey.' });
     }
 };
 

@@ -136,6 +136,11 @@ const createUser = async (req, res) => {
         // Return temp password in response body (NEVER in URL)
         res.status(201).json({ success: true, userId: newUserId, username, tempPassword: password, message: 'User created successfully.' });
     } catch (err) {
+        // The unique keys of the users table have the last word, even on simultaneous requests
+        if (err.code === 'ER_DUP_ENTRY') {
+            const field = /for key '(\w+\.)?username'/.test(err.sqlMessage) ? 'Username' : 'Email';
+            return res.status(409).json({ error: `${field} already registered.` });
+        }
         console.error('createUser error:', err.message);
         res.status(500).json({ error: 'Failed to create user.' });
     }

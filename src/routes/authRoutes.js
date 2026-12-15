@@ -23,19 +23,19 @@ const webAuthnLimiter = rateLimit({
     handler: (req, res) => res.status(429).json({ error: 'Too many WebAuthn requests.' })
 });
 
-// ── Authentification classique ────────────────────────────────────────────────
+// ── Password authentication ──────────────────────────────────────────────────
 router.post('/login',           loginLimiter,                          authController.login);
 router.post('/logout',          requireAuth,                           authController.logout);
 router.get('/me',               requireAuth,                           authController.me);
 router.post('/change-password', requireAuth, passwordLimiter,          authController.changePassword);
 
-// ── WebAuthn — Enregistrement (utilisateur connecté, mot de passe reconfirmé) ─
+// ── WebAuthn: registration (logged-in user, password confirmed again) ────────
 router.post('/webauthn/register-options', requireAuth,     passwordLimiter, requirePassword, webAuthnController.registerOptions);
 router.post('/webauthn/register-verify',  requireAuth,     webAuthnLimiter, webAuthnController.registerVerify);
 router.get('/webauthn/status',            requireAuth,                       webAuthnController.status);
 router.delete('/webauthn/remove',         requireAuth,     passwordLimiter, requirePassword, webAuthnController.remove);
 
-// ── WebAuthn — Login MFA (après validation du mot de passe) ──────────────────
+// ── WebAuthn: MFA login (once the password is accepted) ──────────────────────
 router.post('/webauthn/login-options', requirePendingAuth, webAuthnLimiter, webAuthnController.loginOptions);
 router.post('/webauthn/login-verify',  requirePendingAuth, webAuthnLimiter, webAuthnController.loginVerify);
 
