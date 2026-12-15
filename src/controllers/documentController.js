@@ -235,8 +235,7 @@ const sendFile = async (req, res) => {
 
         res.set({
             'Content-Type'       : FILE_TYPES[doc.file_type].mime,
-            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(metadata.fileName)}`,
-            'Cache-Control'      : 'no-store'   // never keep a decrypted file in the browser cache
+            'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeFileName(metadata.fileName)}`
         });
         res.send(file);
     } catch (err) {
