@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { AlertCircle, Eye, EyeOff, Lock, X } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, Lock } from 'lucide-react'
+import Modal from './Modal'
 
 // Asks for the current password before a sensitive action.
 // Render it only while it is needed, so the typed password disappears with the dialog.
@@ -15,17 +16,9 @@ export default function PasswordModal({ title, message, confirmLabel = 'Confirm'
     onConfirm(password)
   }
 
-  // !m-0: the parent page spaces its children (space-y-*), which would push the overlay down
   return (
-    <div className="fixed inset-0 !m-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title} onKeyDown={e => { if (e.key === 'Escape') cancel() }}>
-      {/* Overlay */}
-      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={cancel} />
-      {/* Dialog */}
-      <form onSubmit={handleSubmit} className="relative bg-white rounded-3xl shadow-2xl shadow-slate-300/50 w-full max-w-md p-6 border border-slate-100">
-        <button type="button" onClick={cancel} aria-label="Close" className="absolute top-4 right-4 w-8 h-8 flex items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors">
-          <X className="w-4 h-4" />
-        </button>
-
+    <Modal title={title} onClose={cancel}>
+      <form onSubmit={handleSubmit}>
         <div className="flex items-center gap-4 mb-5 pr-8">
           <div className="w-12 h-12 rounded-2xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
             <Lock className="w-6 h-6 text-emerald-700" />
@@ -36,7 +29,7 @@ export default function PasswordModal({ title, message, confirmLabel = 'Confirm'
           </div>
         </div>
 
-        <label htmlFor="confirm-password" className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Current password</label>
+        <label htmlFor="confirm-password" className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">Your current password</label>
         <div className="relative">
           <input
             id="confirm-password"
@@ -69,6 +62,6 @@ export default function PasswordModal({ title, message, confirmLabel = 'Confirm'
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   )
 }

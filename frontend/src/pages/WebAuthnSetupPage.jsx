@@ -2,17 +2,21 @@ import { useState } from 'react'
 import { startRegistration } from '@simplewebauthn/browser'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/axios'
+import { useAuth } from '../contexts/AuthContext'
 import PasswordModal from '../components/ui/PasswordModal'
+import RecoveryCodes from '../components/ui/RecoveryCodes'
 import Toast from '../components/ui/Toast'
 import { useToast } from '../hooks/useToast'
-import { Fingerprint, ShieldCheck, ShieldOff, Smartphone, Trash2, Wifi, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+import { Fingerprint, ShieldCheck, ShieldOff, Smartphone, Trash2, Wifi, AlertCircle, CheckCircle2, KeyRound, Loader2 } from 'lucide-react'
 
 export default function WebAuthnSetupPage() {
   const qc = useQueryClient()
+  const { user } = useAuth()
   const { toasts, toast, dismiss } = useToast()
   const [registering, setRegistering] = useState(false)
   const [error, setError] = useState('')
-  const [confirming, setConfirming] = useState(null)   // 'register' | 'remove' while the password is being asked
+  const [confirming, setConfirming] = useState(null)   // 'register' | 'remove' | 'codes' while the password is being asked
+  const [newCodes, setNewCodes] = useState(null)       // recovery codes just created, shown once
   const [pwdError, setPwdError] = useState('')
 
   const askPassword = (action) => {
@@ -30,15 +34,26 @@ export default function WebAuthnSetupPage() {
     mutationFn: (password) => api.delete('/auth/webauthn/remove', { data: { current_password: password } }),
     onSuccess: () => {
       setConfirming(null)
-      qc.invalidateQueries(['webauthn-status'])
+      setNewCodes(null)
+      qc.invalidateQueries({ queryKey: ['webauthn-status'] })
       toast({ type: 'success', message: 'Biometric passkey removed successfully.' })
     },
     onError: (err) => setPwdError(err.response?.data?.error || 'Failed to remove passkey.')
   })
 
-  const handleRemove = (password) => {
+  const codesMut = useMutation({
+    mutationFn: (password) => api.post('/auth/webauthn/recovery-codes', { current_password: password }),
+    onSuccess: (res) => {
+      setConfirming(null)
+      setNewCodes(res.data.recoveryCodes)
+      qc.invalidateQueries({ queryKey: ['webauthn-status'] })
+    },
+    onError: (err) => setPwdError(err.response?.data?.error || 'Failed to create recovery codes.')
+  })
+
+  const confirmWith = (mutation) => (password) => {
     setPwdError('')
-    removeMut.mutate(password)
+    mutation.mutate(password)
   }
 
   const handleRegister = async (password) => {
@@ -59,9 +74,10 @@ export default function WebAuthnSetupPage() {
       const attResp = await startRegistration({ optionsJSON: options })
 
       // 3. Send phone response for verification and storage
-      await api.post('/auth/webauthn/register-verify', attResp)
+      const { data: result } = await api.post('/auth/webauthn/register-verify', attResp)
 
-      qc.invalidateQueries(['webauthn-status'])
+      setNewCodes(result.recoveryCodes ?? null)
+      qc.invalidateQueries({ queryKey: ['webauthn-status'] })
       toast({ type: 'success', message: 'Biometric passkey registered successfully! Your next login is now protected.' })
     } catch (err) {
       if (err.name === 'NotAllowedError') {
@@ -76,7 +92,8 @@ export default function WebAuthnSetupPage() {
     }
   }
 
-  const enrolled = data?.enrolled || false
+  const enrolled  = data?.enrolled || false
+  const codesLeft = data?.recoveryCodesLeft ?? 0
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -101,14 +118,25 @@ export default function WebAuthnSetupPage() {
           confirmClass="bg-rose-600 hover:bg-rose-700 text-white"
           error={pwdError}
           busy={removeMut.isPending}
-          onConfirm={handleRemove}
+          onConfirm={confirmWith(removeMut)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+      {confirming === 'codes' && (
+        <PasswordModal
+          title="New recovery codes"
+          message="10 new codes will replace the previous ones, which stop working."
+          confirmLabel="Create codes"
+          error={pwdError}
+          busy={codesMut.isPending}
+          onConfirm={confirmWith(codesMut)}
           onCancel={() => setConfirming(null)}
         />
       )}
 
       {/* Header */}
       <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-xl bg-emerald-100 flex items-center justify-center">
+        <div className="w-11 h-11 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
           <Fingerprint className="w-6 h-6 text-emerald-700" />
         </div>
         <div>
@@ -116,6 +144,13 @@ export default function WebAuthnSetupPage() {
           <p className="text-sm text-slate-500">WebAuthn / FIDO2 Strong Authentication (W3C Standard)</p>
         </div>
       </div>
+
+      {user?.recovered && enrolled && (
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900 text-sm">
+          <Smartphone className="w-5 h-5 flex-shrink-0 mt-0.5" />
+          <p><strong>You logged in with a recovery code.</strong> If your phone is lost, remove its passkey below, then register your new phone.</p>
+        </div>
+      )}
 
       {/* Current Status Card */}
       <div className={`rounded-2xl border-2 p-5 flex items-center gap-4 ${enrolled ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
@@ -161,6 +196,29 @@ export default function WebAuthnSetupPage() {
         </div>
       )}
 
+      {/* Recovery codes */}
+      {newCodes ? (
+        <RecoveryCodes codes={newCodes} onDone={() => setNewCodes(null)} />
+      ) : enrolled && (
+        <div className={`rounded-2xl border-2 p-5 flex flex-col sm:flex-row sm:items-center gap-4 ${codesLeft === 0 ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200'}`}>
+          <KeyRound className={`w-6 h-6 flex-shrink-0 ${codesLeft === 0 ? 'text-amber-700' : 'text-slate-500'}`} />
+          <div className="flex-1">
+            <p className="font-bold text-slate-800 text-sm">Recovery codes: {codesLeft} left</p>
+            <p className="text-sm text-slate-600 mt-0.5">
+              {codesLeft === 0
+                ? 'If you lose your phone now, you will not be able to log in. Create your codes.'
+                : 'Each code replaces your phone once if you lose it.'}
+            </p>
+          </div>
+          <button
+            onClick={() => askPassword('codes')}
+            className={`px-4 py-2.5 rounded-xl text-sm font-semibold border-2 transition-colors ${codesLeft === 0 ? 'bg-amber-600 border-amber-600 text-white hover:bg-amber-700' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+          >
+            Create new codes
+          </button>
+        </div>
+      )}
+
       {/* How it Works / Instructions */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
         <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
@@ -173,11 +231,12 @@ export default function WebAuthnSetupPage() {
             { n: '2', txt: 'A QR Code prompt appears in your browser dialog.', icon: <Wifi className="w-4 h-4 text-blue-600" /> },
             { n: '3', txt: 'Scan the QR Code with your smartphone camera.', icon: <Smartphone className="w-4 h-4 text-violet-600" /> },
             { n: '4', txt: 'Touch your phone fingerprint sensor to confirm.', icon: <CheckCircle2 className="w-4 h-4 text-emerald-600" /> },
+            { n: '5', txt: 'Save the recovery codes shown: they replace your phone if you lose it.', icon: <KeyRound className="w-4 h-4 text-amber-600" /> },
           ].map(s => (
             <li key={s.n} className="flex items-start gap-3">
               <span className="flex-shrink-0 w-7 h-7 rounded-full bg-slate-100 text-slate-600 text-xs font-bold flex items-center justify-center mt-0.5">{s.n}</span>
               <div className="flex items-center gap-2 text-sm text-slate-700">
-                {s.icon}
+                <span className="flex-shrink-0">{s.icon}</span>
                 <span>{s.txt}</span>
               </div>
             </li>

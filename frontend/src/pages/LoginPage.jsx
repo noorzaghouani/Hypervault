@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
-import { startAuthentication } from '@simplewebauthn/browser'
+import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/browser'
 import api from '../api/axios'
-import { AlertCircle, Eye, EyeOff, ArrowRight, Fingerprint, Smartphone, Loader2, RefreshCw } from 'lucide-react'
+import { AlertCircle, Eye, EyeOff, ArrowRight, Fingerprint, KeyRound, Smartphone, Loader2, RefreshCw } from 'lucide-react'
 
 export default function LoginPage() {
   const [identifier, setIdentifier] = useState('')
@@ -16,6 +16,10 @@ export default function LoginPage() {
   const [webAuthnStep, setWebAuthnStep]     = useState(false)  // true = show the biometric screen
   const [webAuthnBusy, setWebAuthnBusy]     = useState(false)  // true = waiting for the phone
   const [webAuthnError, setWebAuthnError]   = useState('')
+
+  // ── Phone lost: recovery code instead of the passkey ──────────────────────
+  const [recovering, setRecovering]     = useState(false)
+  const [recoveryCode, setRecoveryCode] = useState('')
 
   const { login, setUser } = useAuth()
   const navigate = useNavigate()
@@ -60,8 +64,9 @@ export default function LoginPage() {
       setUser(user)
       navigate('/dashboard', { replace: true })
     } catch (err) {
+      if (err.code === 'ERROR_CEREMONY_ABORTED') return   // replaced by the recovery form
       if (err.name === 'NotAllowedError') {
-        setWebAuthnError('Verification cancelled. Click "Restart" and place your finger on your phone\'s sensor.')
+        setWebAuthnError('Verification cancelled. Click "Restart" and place your finger on your phone\'s sensor. If your phone finds no passkey, use a recovery code.')
       } else if (err.name === 'AbortError') {
         setWebAuthnError('Verification timed out. Click "Restart".')
       } else {
@@ -71,6 +76,35 @@ export default function LoginPage() {
       setWebAuthnBusy(false)
     }
   }, [navigate, setUser])
+
+  const openRecovery = () => {
+    WebAuthnAbortService.cancelCeremony()
+    setError('')
+    setRecoveryCode('')
+    setRecovering(true)
+  }
+
+  const handleRecovery = async (e) => {
+    e.preventDefault()
+    setError('')
+    setLoading(true)
+    try {
+      const res = await api.post('/auth/webauthn/login-recovery', { code: recoveryCode })
+      setUser({ ...res.data.user, recovered: true })   // PublicRoute then opens the passkey page
+    } catch (err) {
+      setError(err.response?.data?.error || 'Recovery failed. Please try again.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const backToLogin = () => {
+    WebAuthnAbortService.cancelCeremony()
+    setWebAuthnStep(false)
+    setRecovering(false)
+    setWebAuthnError('')
+    setError('')
+  }
 
   // Start WebAuthn automatically when screen 2 appears
   useEffect(() => {
@@ -86,7 +120,7 @@ export default function LoginPage() {
         {/* ════════════════════════════════════════════════════════════════ */}
         {/* LEFT: FOREST GREEN VAULT #1b3b36                               */}
         {/* ════════════════════════════════════════════════════════════════ */}
-        <div className="md:w-7/12 bg-[#1b3b36] p-8 lg:p-10 text-white flex flex-col justify-between relative overflow-hidden">
+        <div className="md:w-7/12 bg-[#1b3b36] p-6 md:p-8 lg:p-10 text-white flex flex-col justify-between relative overflow-hidden">
           <div className="absolute -right-20 -top-20 w-80 h-80 bg-emerald-500/20 rounded-full blur-3xl pointer-events-none" />
 
           <div className="relative z-10 flex items-center justify-between">
@@ -103,7 +137,8 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="relative z-10 my-6 flex flex-col items-center justify-center">
+          {/* Decoration: hidden on phones, where the form comes first */}
+          <div className="relative z-10 my-6 hidden md:flex flex-col items-center justify-center">
             <div className="relative w-48 h-48 flex items-center justify-center">
               <svg className="w-full h-full drop-shadow-[0_10px_25px_rgba(0,0,0,0.5)]" viewBox="0 0 200 200">
                 <circle cx="100" cy="100" r="92" fill="#132a26" stroke="#2a5a52" strokeWidth="6"/>
@@ -133,7 +168,7 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <div className="relative z-10 grid grid-cols-3 gap-2.5 pt-3 border-t border-emerald-900/60">
+          <div className="relative z-10 hidden md:grid grid-cols-3 gap-2.5 pt-3 border-t border-emerald-900/60">
             <div className="bg-black/30 border border-emerald-400/40 rounded-xl py-2.5 px-1 text-center">
               <p className="text-[10px] font-black text-emerald-300 tracking-wider">AUTHENTICATION</p>
             </div>
@@ -149,7 +184,7 @@ export default function LoginPage() {
         {/* ════════════════════════════════════════════════════════════════ */}
         {/* RIGHT: FORM (step 1 password OR step 2 WebAuthn)               */}
         {/* ════════════════════════════════════════════════════════════════ */}
-        <div className="md:w-5/12 p-8 lg:p-10 bg-white flex flex-col justify-center">
+        <div className="md:w-5/12 p-6 md:p-8 lg:p-10 bg-white flex flex-col justify-center">
           <div className="max-w-sm w-full mx-auto">
 
             {/* ── SCREEN 1: sign-in form ── */}
@@ -226,7 +261,7 @@ export default function LoginPage() {
             )}
 
             {/* ── SCREEN 2: WebAuthn biometric verification ── */}
-            {webAuthnStep && (
+            {webAuthnStep && !recovering && (
               <div className="flex flex-col items-center text-center gap-6">
 
                 {/* Animated indicator */}
@@ -285,7 +320,7 @@ export default function LoginPage() {
                       Restart biometric verification
                     </button>
                     <button
-                      onClick={() => { setWebAuthnStep(false); setWebAuthnError(''); setError('') }}
+                      onClick={backToLogin}
                       className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-500 text-xs font-semibold hover:bg-slate-50 transition-all"
                     >
                       ← Back to login
@@ -293,11 +328,61 @@ export default function LoginPage() {
                   </div>
                 )}
 
+                <button type="button" onClick={openRecovery} className="text-xs font-semibold text-slate-500 underline hover:text-slate-800">
+                  Lost your phone? Use a recovery code
+                </button>
+
                 {/* Security badge */}
                 <div className="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700 tracking-wide">
                   🔒 FIDO2 / WebAuthn W3C — AAL2 Standard
                 </div>
               </div>
+            )}
+
+            {/* ── SCREEN 3: recovery code ── */}
+            {webAuthnStep && recovering && (
+              <form onSubmit={handleRecovery} className="space-y-5">
+                <div>
+                  <h2 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2.5">
+                    <KeyRound className="w-6 h-6 text-amber-600" />
+                    Recovery Code
+                  </h2>
+                  <p className="text-sm text-slate-500 mt-2 leading-relaxed">Enter one of the codes you saved when you registered your phone. Each code works once.</p>
+                </div>
+
+                {error && (
+                  <div role="alert" className="flex items-center gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                    <AlertCircle className="w-4 h-4 text-rose-500 flex-shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="recovery-code" className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Code</label>
+                  <input
+                    id="recovery-code"
+                    type="text"
+                    value={recoveryCode}
+                    onChange={e => setRecoveryCode(e.target.value)}
+                    required
+                    autoFocus
+                    autoComplete="one-time-code"
+                    spellCheck={false}
+                    placeholder="XXXX-XXXX-XXXX-XXXX"
+                    className="w-full px-4 py-3 rounded-xl border-2 border-slate-200 text-sm text-slate-900 bg-slate-50 font-mono font-semibold uppercase tracking-wide focus:outline-none focus:border-[#1b3b36] focus:bg-white transition-all"
+                  />
+                </div>
+
+                <button type="submit" disabled={loading}
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-[#1b3b36] hover:from-emerald-500 hover:to-teal-700 text-white text-xs font-black shadow-lg shadow-emerald-700/25 transition-all disabled:opacity-60">
+                  {loading ? 'Checking…' : 'Log In with This Code'}
+                </button>
+                <button type="button" onClick={backToLogin}
+                  className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-500 text-xs font-semibold hover:bg-slate-50 transition-all">
+                  ← Back to login
+                </button>
+                <p className="text-xs text-slate-500 leading-relaxed">No code left? Ask a Super Admin to remove the passkey of your lost phone.</p>
+              </form>
             )}
 
           </div>

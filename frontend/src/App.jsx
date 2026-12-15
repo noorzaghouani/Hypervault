@@ -10,6 +10,7 @@ import DocumentEditPage from './pages/DocumentEditPage'
 import AdminUsersPage from './pages/AdminUsersPage'
 import AuditLogsPage from './pages/AuditLogsPage'
 import ChangePasswordPage from './pages/ChangePasswordPage'
+import FirstPasswordPage from './pages/FirstPasswordPage'
 import WebAuthnSetupPage from './pages/WebAuthnSetupPage'
 
 function Spinner() {
@@ -27,6 +28,7 @@ function ProtectedRoute({ children, allowedRoles }) {
   const { user, loading } = useAuth()
   if (loading) return <Spinner />
   if (!user) return <Navigate to="/login" replace />
+  if (user.mustChangePassword) return <FirstPasswordPage />
   if (allowedRoles && !allowedRoles.includes(user.role)) return <Navigate to="/dashboard" replace />
   return <Layout>{children}</Layout>
 }
@@ -34,7 +36,8 @@ function ProtectedRoute({ children, allowedRoles }) {
 function PublicRoute({ children }) {
   const { user, loading } = useAuth()
   if (loading) return <Spinner />
-  if (user) return <Navigate to="/dashboard" replace />
+  // After a recovery code, the next thing to do is to replace the lost phone
+  if (user) return <Navigate to={user.recovered ? '/security' : '/dashboard'} replace />
   return children
 }
 
