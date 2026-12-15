@@ -3,11 +3,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { sendForm } from '../api/axios'
 import DocumentForm from '../components/DocumentForm'
 import Toast from '../components/ui/Toast'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../hooks/useToast'
 import { FileText } from 'lucide-react'
 
 export default function DocumentCreatePage() {
   const navigate = useNavigate()
+  const { user } = useAuth()
   const qc = useQueryClient()
   const { toasts, toast, dismiss } = useToast()
 
@@ -32,7 +34,7 @@ export default function DocumentCreatePage() {
         </div>
       </div>
 
-      <DocumentForm submitLabel="Encrypt & Save" onSubmit={save} onCancel={() => navigate('/documents')} />
+      <DocumentForm ownerId={user.id} submitLabel="Encrypt & Save" onSubmit={save} onCancel={() => navigate('/documents')} />
     </div>
   )
 }

@@ -13,6 +13,7 @@ const GRANTS = {
     webauthn_credentials: 'SELECT, INSERT, UPDATE, DELETE',
     recovery_codes      : 'SELECT, INSERT, UPDATE, DELETE',
     documents           : 'SELECT, INSERT, UPDATE, DELETE',
+    document_recipients : 'SELECT, INSERT, DELETE',
     audit_logs          : 'SELECT, INSERT'
 };
 

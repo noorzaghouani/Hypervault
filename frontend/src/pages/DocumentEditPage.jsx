@@ -56,7 +56,13 @@ export default function DocumentEditPage() {
       </div>
 
       <DocumentForm
-        initial={{ title: doc.title, classification: doc.classification, sharedWith: doc.shared_with, version: doc.version }}
+        initial={{
+          title: doc.title, classification: doc.classification, version: doc.version,
+          sharing: doc.classification === 'SHARED WITH'
+            ? { role: doc.shared_with, everyone: !doc.named, people: doc.recipients.map(person => person.id) }
+            : undefined
+        }}
+        ownerId={doc.user_id}
         currentFile={{ name: doc.fileName, type: doc.fileType, size: doc.fileSize }}
         submitLabel="Encrypt & Save"
         onSubmit={save}

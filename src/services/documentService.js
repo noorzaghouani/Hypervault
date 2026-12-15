@@ -11,18 +11,20 @@ const FileStorage   = require('./fileStorage');
  *   RSA signature, by the last editor     : covers every field of the record, see recordOf()
  *   HMAC                                  : covers the record and its signature
  *
- * Changing the owner, the classification or the sharing directly in the database, or moving data
+ * Changing the owner, the classification or the people it is shared with directly in the database, or moving data
  * from one document to another, is therefore always detected.
  */
 
 const metadataContext = (doc) => `document:${doc.id}:metadata`;
 const fileContext     = (doc) => `document:${doc.id}:file:${doc.storage_name}`;
 
-// Every protected field, in a fixed order
+// Every protected field, in a fixed order. The people named are only there when there are some:
+// the documents sealed before this kind of sharing stay valid.
 const recordOf = (doc, metadata) => JSON.stringify([
     doc.id, doc.user_id, doc.classification, doc.shared_with,
     doc.file_type, doc.file_size, doc.storage_name, doc.signed_by,
-    metadata.title, metadata.fileName, metadata.sha256
+    metadata.title, metadata.fileName, metadata.sha256,
+    ...(doc.recipients.length > 0 ? [doc.recipients] : [])
 ]);
 
 const hmacInput = (record, signature) => `${record}.${signature}`;

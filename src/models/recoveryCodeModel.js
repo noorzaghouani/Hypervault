@@ -1,22 +1,15 @@
 'use strict';
-const pool = require('../config/db');
+const pool        = require('../config/db');
+const transaction = require('./transaction');
 
 class RecoveryCodeModel {
 
     // Replaces every code of the user at once
     static async replaceAll(userId, hashes) {
-        const connection = await pool.getConnection();
-        try {
-            await connection.beginTransaction();
+        await transaction(async (connection) => {
             await connection.execute('DELETE FROM recovery_codes WHERE user_id = ?', [userId]);
             await connection.query('INSERT INTO recovery_codes (user_id, code_hash) VALUES ?', [hashes.map(hash => [userId, hash])]);
-            await connection.commit();
-        } catch (err) {
-            await connection.rollback();
-            throw err;
-        } finally {
-            connection.release();
-        }
+        });
     }
 
     // Marks a code as used. Returns false if it does not exist or was already used,

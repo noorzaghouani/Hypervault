@@ -80,6 +80,17 @@ CREATE TABLE documents (
     CONSTRAINT documents_signer FOREIGN KEY (signed_by) REFERENCES users (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- People a document is shared with by name. Without any row, it is shared with the whole role (shared_with).
+-- The HMAC and the signature of the document cover this list too: changing it here blocks the document.
+CREATE TABLE document_recipients (
+    document_id CHAR(36) NOT NULL,
+    user_id     INT      NOT NULL,
+    PRIMARY KEY (document_id, user_id),
+    KEY user_id (user_id),
+    CONSTRAINT document_recipients_document FOREIGN KEY (document_id) REFERENCES documents (id) ON DELETE CASCADE,
+    CONSTRAINT document_recipients_user     FOREIGN KEY (user_id)     REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 -- The application may only add and read entries: see GRANTS in scripts/lib/database.js.
 -- A user who appears here cannot be deleted, only disabled.
 CREATE TABLE audit_logs (

@@ -91,8 +91,8 @@ test('20 uploads per minute', async () => {
 test('access follows the classification and the role', async () => {
     const ids = [
         await add(emma, { classification: 'PRIVATE' }),
-        await add(emma, { classification: 'SHARED WITH', shared_with: 'hr_manager' }),
-        await add(emma, { classification: 'SHARED WITH', shared_with: 'all' }),
+        await add(emma, { classification: 'SHARED WITH', shared_with: 'hr_manager', recipients: 'everyone' }),
+        await add(emma, { classification: 'SHARED WITH', shared_with: 'all', recipients: 'everyone' }),
         await add(emma, { classification: 'PUBLIC' })
     ];
     const check = async (client, expected, name) => {

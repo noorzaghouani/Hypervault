@@ -42,9 +42,8 @@ server.on('error', (err) => stop(PROBLEMS[err.code] ?? err.message));
 server.listen({ host: APP_HOST, port: PORT }, async () => {
     console.log(`\n🛡️  HyperVault → ${APP_URL}\n`);
     try {
-        // The latest changes of database/schema.sql, and the rights on its tables
-        await pool.query('SELECT must_change_password FROM users LIMIT 1');
-        await pool.query('SELECT code_hash FROM recovery_codes LIMIT 1');
+        // The latest addition to database/schema.sql, with its rights
+        await pool.query('SELECT user_id FROM document_recipients LIMIT 1');
         console.log('✅ MySQL connected.\n');
         const purged = await SessionModel.cleanupExpired();
         if (purged > 0) console.log(`🧹 Purged ${purged} expired session(s).\n`);

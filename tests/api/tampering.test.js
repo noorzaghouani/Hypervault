@@ -11,7 +11,7 @@ const DocumentService = require('../../src/services/documentService');
 const UserModel       = require('../../src/models/userModel');
 
 const DOCS = '/api/documents';
-let app, alice, emma, oscar, victim, other, original;
+let app, alice, emma, oscar, victim, other, named, original;
 
 const row = async (id) => (await app.db.query('SELECT * FROM documents WHERE id = ?', [id]))[0][0];
 const set = async (id, values) => {
@@ -28,6 +28,7 @@ before(async () => {
     victim   = await add('Secret plan', 'plan');
     other    = await add('Other secret', 'other');
     original = { [victim]: await row(victim), [other]: await row(other) };
+    named    = (await emma.post(DOCS, form({ title: 'For Harry', classification: 'SHARED WITH', shared_with: 'all', recipients: app.users.harry.id }, pdf('named'), 'named.pdf'))).body.docId;
 });
 after(() => app.stop());
 
@@ -37,15 +38,15 @@ const dashboard = async () => {
     return (await alice.get('/api/dashboard')).body;
 };
 
-const assertBlocked = async (label) => {
+const assertBlocked = async (label, doc = victim) => {
     for (const [name, client] of [['oscar', oscar], ['emma', emma]]) {
-        for (const url of [`${DOCS}/${victim}`, `${DOCS}/${victim}/file`]) {
+        for (const url of [`${DOCS}/${doc}`, `${DOCS}/${doc}/file`]) {
             const { status, body } = await client.get(url);
             assert.equal(status, 409, `${label}: ${name} ${url}`);
             assert.equal(body.tampered, true);
             assert.equal(body.document, undefined);
         }
-        const listed = (await client.get(DOCS)).body.documents.find(({ id }) => id === victim);
+        const listed = (await client.get(DOCS)).body.documents.find(({ id }) => id === doc);
         assert.equal(listed?.title, undefined, `${label}: title shown to ${name}`);
     }
 };
@@ -70,6 +71,30 @@ test('any change made directly in the database blocks the document for everyone'
         await set(victim, original[victim]);
     }
     assert.equal((await emma.get(`${DOCS}/${victim}/file`)).status, 200, 'restored');
+});
+
+test('nobody adds themselves to the people named, nor opens the document to the whole role', async () => {
+    const people = (sql, ...values) => app.db.query(sql, values), { harry, oscar: me } = app.users;
+    const restore = async () => {
+        await people('DELETE FROM document_recipients');
+        await people('INSERT INTO document_recipients VALUES (?, ?)', named, harry.id);
+        assert.equal((await emma.get(`${DOCS}/${named}/file`)).status, 200, 'restored');
+    };
+    await people('INSERT INTO document_recipients VALUES (?, ?)', named, me.id);
+    await assertBlocked('oscar added', named);
+    await restore();
+
+    await people('UPDATE document_recipients SET user_id = ?', me.id);
+    await assertBlocked('oscar instead of harry', named);
+    await restore();
+
+    await people('DELETE FROM document_recipients');
+    await assertBlocked('opened to every role', named);
+    await restore();
+
+    await people('INSERT INTO document_recipients VALUES (?, ?)', victim, me.id);
+    await assertBlocked('names on a document that had none');
+    await restore();
 });
 
 test('a document cannot take the place of another, even as a whole', async () => {
@@ -119,8 +144,9 @@ test('the dashboard raises the alarm, for the database and for the disk', async 
 
 test('with the HMAC key alone, a forger is still betrayed by the signature', async () => {
     const [{ id }, { private_key_enc }] = await Promise.all(['emma', 'oscar'].map(name => UserModel.findByIdentifier(name)));
-    const record = { ...original[victim], classification: 'PUBLIC', shared_with: 'all' };
-    await set(victim, DocumentService.seal(record, DocumentService.openMetadata(original[victim]), { id, private_key_enc }));
+    const record = { ...original[victim], recipients: [] };
+    const { recipients, ...forged } = DocumentService.seal({ ...record, classification: 'PUBLIC', shared_with: 'all' }, DocumentService.openMetadata(record), { id, private_key_enc });
+    await set(victim, forged);
 
     const { document } = (await emma.get(`${DOCS}/${victim}`)).body;
     assert.deepEqual([document.hmacValid, document.signatureValid, document.signedBy], [true, false, 'emma']);

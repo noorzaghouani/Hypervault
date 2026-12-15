@@ -10,16 +10,24 @@ export const MAX_FILE_MB    = 10
 
 export const CLASSIFICATIONS = {
   PRIVATE      : { desc: 'Only visible to you.',       selected: 'border-rose-400 bg-rose-50 text-rose-700' },
-  'SHARED WITH': { desc: 'Visible to specific roles.', selected: 'border-amber-400 bg-amber-50 text-amber-800' },
+  'SHARED WITH': { desc: 'Visible to those you choose.', selected: 'border-amber-400 bg-amber-50 text-amber-800' },
   PUBLIC       : { desc: 'Visible to all users.',      selected: 'border-emerald-400 bg-emerald-50 text-emerald-700' }
 }
 
 export const SHARE_TARGETS = [
-  { value: 'all',         label: 'All roles' },
-  { value: 'super_admin', label: 'Super Admins only' },
-  { value: 'hr_manager',  label: 'HR Managers only' },
-  { value: 'employee',    label: 'Employees only' }
+  { value: 'employee',    label: 'Employees' },
+  { value: 'hr_manager',  label: 'HR Managers' },
+  { value: 'super_admin', label: 'Super Admins' },
+  { value: 'all',         label: 'All roles' }
 ]
+
+// What follows "SHARED WITH". Only those who manage the document receive the names.
+export const sharedWithLabel = ({ classification, shared_with, named, recipients }) => {
+  if (classification !== 'SHARED WITH') return null
+  if (!named) return SHARE_TARGETS.find(target => target.value === shared_with)?.label
+  if (!recipients) return 'you'
+  return recipients.map(({ username }) => username).join(', ') || 'nobody any more'
+}
 
 export const fileTypeOf = (name) => name.split('.').pop().toLowerCase()
 

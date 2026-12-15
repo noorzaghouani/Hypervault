@@ -8,8 +8,8 @@ import ConfirmModal from '../components/ui/ConfirmModal'
 import FileIcon from '../components/ui/FileIcon'
 import Toast from '../components/ui/Toast'
 import { useToast } from '../hooks/useToast'
-import { FILE_TYPES, formatSize } from '../constants/documents'
-import { ArrowLeft, Calendar, CheckCircle, Download, Edit3, PenLine, ShieldAlert, Trash2, User, XCircle } from 'lucide-react'
+import { FILE_TYPES, formatSize, sharedWithLabel } from '../constants/documents'
+import { ArrowLeft, Calendar, CheckCircle, Download, Edit3, PenLine, ShieldAlert, Trash2, User, Users, XCircle } from 'lucide-react'
 
 function CryptoBadge({ label, valid, detail }) {
   return (
@@ -148,6 +148,12 @@ export default function DocumentViewPage() {
                     <PenLine className="w-3.5 h-3.5" />
                     Signed by {doc.signedBy || 'unknown'}
                   </span>
+                  {doc.classification === 'SHARED WITH' && (
+                    <span className="flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 flex-shrink-0" />
+                      Shared with {sharedWithLabel(doc)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

@@ -7,7 +7,9 @@ const roleLabel   = (role) => ROLE_LABELS[role] || role || '';
 
 // Titles and file names are confidential: the trail only shows the start of the document number
 const docLabel    = (id) => `#${String(id || '').slice(0, 8)}`;
-const accessLabel = (d) => `[${d.classification || 'PRIVATE'}${d.classification === 'SHARED WITH' ? ` -> ${roleLabel(d.sharedWith)}` : ''}]`;
+// Long lists are cut here; the CSV export has every name
+const peopleLabel = (names) => names ? `: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}` : '';
+const accessLabel = (d) => `[${d.classification || 'PRIVATE'}${d.classification === 'SHARED WITH' ? ` -> ${roleLabel(d.sharedWith)}${peopleLabel(d.recipients)}` : ''}]`;
 
 // Longer values are cut: MySQL would refuse the whole entry, and the action would leave no trace
 const fit = (text, length) => text?.slice(0, length) ?? null;

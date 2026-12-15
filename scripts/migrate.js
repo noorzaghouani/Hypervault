@@ -122,6 +122,11 @@ const STEPS = [
                 COMMENT 'until the user replaces the password they were given' AFTER password_hash`,
             `UPDATE users SET must_change_password = 0 WHERE ${CHOSE_PASSWORD}`
         ]
+    },
+    {
+        needed: async (one) => !await one("SHOW TABLES LIKE 'document_recipients'"),
+        text: () => 'Create the table of the people each document is shared with by name',
+        sql : [createTable('document_recipients')]
     }
 ];
 

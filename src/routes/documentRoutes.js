@@ -12,6 +12,7 @@ router.use(requireRole('super_admin', 'hr_manager', 'employee'));
 
 router.get('/',         docController.listDocuments);
 router.post('/',        uploadLimiter, receiveFile, docController.createDocument);
+router.get('/people',   docController.listPeople);
 router.get('/:id',      docController.viewDocument);
 router.get('/:id/file', docController.sendFile);
 router.put('/:id',      uploadLimiter, receiveFile, docController.updateDocument);

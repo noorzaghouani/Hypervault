@@ -39,6 +39,12 @@ class UserModel {
         return rows;
     }
 
+    // People a document can be shared with. Every user sees this list: name and role, nothing else.
+    static async findPeople() {
+        const [rows] = await pool.execute('SELECT id, username, role FROM users WHERE is_active = 1 ORDER BY username');
+        return rows;
+    }
+
     // What the interface receives about the logged-in user
     static toClient({ id, username, role, email, must_change_password }) {
         return { id, username, role, email, mustChangePassword: Boolean(must_change_password) };

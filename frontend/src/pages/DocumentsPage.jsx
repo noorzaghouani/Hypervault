@@ -6,7 +6,7 @@ import { useAuth } from '../contexts/AuthContext'
 import ClassificationBadge from '../components/ui/ClassificationBadge'
 import FileIcon from '../components/ui/FileIcon'
 import Pagination from '../components/ui/Pagination'
-import { FILE_TYPES, formatSize } from '../constants/documents'
+import { FILE_TYPES, formatSize, sharedWithLabel } from '../constants/documents'
 import { Plus, Search, FileText, Calendar, ArrowRight, Lock, Users, Globe, ShieldAlert } from 'lucide-react'
 
 const TABS = [
@@ -148,6 +148,13 @@ export default function DocumentsPage() {
               <tbody className="divide-y divide-slate-100">
                 {currentDocs.map(doc => {
                   const isAuthor = doc.user_id === user?.id
+                  const readers  = sharedWithLabel(doc)
+                  const sharing  = (
+                    <>
+                      <ClassificationBadge value={doc.classification} />
+                      {readers && <p title={readers} className="mt-1 pl-1 max-w-[170px] truncate text-[11px] font-semibold text-amber-800">{readers}</p>}
+                    </>
+                  )
 
                   if (doc.tampered) return (
                     <tr key={doc.id} className="bg-rose-50">
@@ -174,7 +181,7 @@ export default function DocumentsPage() {
                           <div className="min-w-0 max-w-[150px] sm:max-w-[240px]">
                             <p className="font-bold text-slate-800 truncate text-xs">{doc.title}</p>
                             <p className="text-[11px] text-slate-400 truncate">{doc.fileName}</p>
-                            <div className="mt-1.5 sm:hidden"><ClassificationBadge value={doc.classification} /></div>
+                            <div className="mt-1.5 sm:hidden">{sharing}</div>
                           </div>
                         </div>
                       </td>
@@ -182,7 +189,7 @@ export default function DocumentsPage() {
                         {FILE_TYPES[doc.fileType]?.label} · {formatSize(doc.fileSize)}
                       </td>
                       <td className="px-4 py-3 hidden sm:table-cell whitespace-nowrap">
-                        <ClassificationBadge value={doc.classification} />
+                        {sharing}
                       </td>
                       <td className="px-4 py-3 text-slate-600 hidden md:table-cell">
                         <div className="flex items-center gap-1.5">
