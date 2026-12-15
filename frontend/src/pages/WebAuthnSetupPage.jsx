@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { startRegistration } from '@simplewebauthn/browser'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api/axios'
+import PasswordModal from '../components/ui/PasswordModal'
 import Toast from '../components/ui/Toast'
 import { useToast } from '../hooks/useToast'
 import { Fingerprint, ShieldCheck, ShieldOff, Smartphone, Trash2, Wifi, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
@@ -11,6 +12,14 @@ export default function WebAuthnSetupPage() {
   const { toasts, toast, dismiss } = useToast()
   const [registering, setRegistering] = useState(false)
   const [error, setError] = useState('')
+  const [confirming, setConfirming] = useState(null)   // 'register' | 'remove' while the password is being asked
+  const [pwdError, setPwdError] = useState('')
+
+  const askPassword = (action) => {
+    setError('')
+    setPwdError('')
+    setConfirming(action)
+  }
 
   const { data, isLoading } = useQuery({
     queryKey: ['webauthn-status'],
@@ -18,21 +27,33 @@ export default function WebAuthnSetupPage() {
   })
 
   const removeMut = useMutation({
-    mutationFn: () => api.delete('/auth/webauthn/remove'),
+    mutationFn: (password) => api.delete('/auth/webauthn/remove', { data: { current_password: password } }),
     onSuccess: () => {
+      setConfirming(null)
       qc.invalidateQueries(['webauthn-status'])
       toast({ type: 'success', message: 'Biometric passkey removed successfully.' })
     },
-    onError: (err) => toast({ type: 'error', message: err.response?.data?.error || 'Failed to remove passkey.' })
+    onError: (err) => setPwdError(err.response?.data?.error || 'Failed to remove passkey.')
   })
 
-  const handleRegister = async () => {
-    setError('')
+  const handleRemove = (password) => {
+    setPwdError('')
+    removeMut.mutate(password)
+  }
+
+  const handleRegister = async (password) => {
+    setPwdError('')
     setRegistering(true)
     try {
-      // 1. Request options from server
-      const optRes = await api.post('/auth/webauthn/register-options')
-      const options = optRes.data
+      // 1. Confirm the password and request options from server
+      let options
+      try {
+        options = (await api.post('/auth/webauthn/register-options', { current_password: password })).data
+      } catch (err) {
+        setPwdError(err.response?.data?.error || 'Failed to start passkey registration.')
+        return
+      }
+      setConfirming(null)
 
       // 2. Trigger native browser WebAuthn prompt (QR Code + Bluetooth to phone)
       const attResp = await startRegistration(options)
@@ -60,6 +81,30 @@ export default function WebAuthnSetupPage() {
   return (
     <div className="max-w-2xl space-y-6">
       <Toast toasts={toasts} dismiss={dismiss} />
+
+      {confirming === 'register' && (
+        <PasswordModal
+          title="Register a passkey"
+          message="Confirm it's you before adding a device to your account."
+          confirmLabel="Continue"
+          error={pwdError}
+          busy={registering}
+          onConfirm={handleRegister}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+      {confirming === 'remove' && (
+        <PasswordModal
+          title="Remove passkey"
+          message="Your account will then be protected by your password only."
+          confirmLabel="Remove passkey"
+          confirmClass="bg-rose-600 hover:bg-rose-700 text-white"
+          error={pwdError}
+          busy={removeMut.isPending}
+          onConfirm={handleRemove}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
 
       {/* Header */}
       <div className="flex items-center gap-3">
@@ -124,7 +169,7 @@ export default function WebAuthnSetupPage() {
         </h3>
         <ol className="space-y-3">
           {[
-            { n: '1', txt: 'Click "Register Passkey (Smartphone)" below.', icon: <Fingerprint className="w-4 h-4 text-emerald-600" /> },
+            { n: '1', txt: 'Click "Register Passkey (Smartphone)" below and confirm your password.', icon: <Fingerprint className="w-4 h-4 text-emerald-600" /> },
             { n: '2', txt: 'A QR Code prompt appears in your browser dialog.', icon: <Wifi className="w-4 h-4 text-blue-600" /> },
             { n: '3', txt: 'Scan the QR Code with your smartphone camera.', icon: <Smartphone className="w-4 h-4 text-violet-600" /> },
             { n: '4', txt: 'Touch your phone fingerprint sensor to confirm.', icon: <CheckCircle2 className="w-4 h-4 text-emerald-600" /> },
@@ -144,7 +189,7 @@ export default function WebAuthnSetupPage() {
       <div className="flex flex-col sm:flex-row gap-3">
         {!enrolled ? (
           <button
-            onClick={handleRegister}
+            onClick={() => askPassword('register')}
             disabled={registering}
             className="flex-1 flex items-center justify-center gap-3 py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-bold text-sm shadow-lg shadow-emerald-200 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 transition-all cursor-pointer"
           >
@@ -163,7 +208,7 @@ export default function WebAuthnSetupPage() {
         ) : (
           <>
             <button
-              onClick={handleRegister}
+              onClick={() => askPassword('register')}
               disabled={registering}
               className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-emerald-300 text-emerald-700 font-semibold text-sm hover:bg-emerald-50 disabled:opacity-60 transition-all cursor-pointer"
             >
@@ -171,7 +216,7 @@ export default function WebAuthnSetupPage() {
               Re-enroll Device
             </button>
             <button
-              onClick={() => removeMut.mutate()}
+              onClick={() => askPassword('remove')}
               disabled={removeMut.isPending}
               className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-rose-200 text-rose-600 font-semibold text-sm hover:bg-rose-50 disabled:opacity-60 transition-all cursor-pointer"
             >

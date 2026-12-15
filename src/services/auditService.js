@@ -132,7 +132,11 @@ class AuditService {
             case 'WEBAUTHN_LOGIN_SUCCESS':
                 return `WebAuthn biometric authentication successful`;
             case 'WEBAUTHN_LOGIN_FAILED':
-                return `WebAuthn biometric verification failed`;
+                return `WebAuthn biometric verification failed${d.reason ? ` (${d.reason})` : ''}`;
+            case 'WEBAUTHN_REGISTER_FAILED':
+                return `WebAuthn passkey enrollment refused${d.reason ? ` (${d.reason})` : ''}`;
+            case 'REAUTH_FAILED':
+                return `Wrong password entered to confirm a sensitive action [${d.endpoint || ''}]`;
             case 'AUDIT_EXPORTED':
                 return `Exported ${d.recordCount || 0} audit logs (${d.format || 'CSV'})`;
             case 'UNAUTHORIZED_ACCESS':

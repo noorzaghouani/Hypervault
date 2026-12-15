@@ -134,7 +134,8 @@ const changePassword = async (req, res) => {
     const validCurrent = await CryptoService.verifyPassword(currentPwd, user.password_hash);
     if (!validCurrent) {
         await AuditService.log({ action: 'PASSWORD_CHANGE_FAILED', userId: req.user.id, details: { reason: 'Incorrect current password' }, ip, userAgent: ua, success: false });
-        return res.status(401).json({ error: 'Current password is incorrect.' });
+        // 400 and not 401: the session is still valid, and the client redirects to /login on 401
+        return res.status(400).json({ error: 'Current password is incorrect.' });
     }
 
     // Hash with Argon2id

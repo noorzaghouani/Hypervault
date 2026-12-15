@@ -31,6 +31,23 @@ const CLEAR_COOKIE_OPTIONS = {
     sameSite: 'strict'
 };
 
+// Vérifie la réponse du smartphone (enregistrement ou connexion). La librairie lève une exception
+// si elle est invalide (challenge, origine, compteur, empreinte absente…) : c'est un refus à
+// journaliser avec sa raison, pas une erreur serveur.
+const verifyResponse = async (verify, req, options) => {
+    try {
+        return await verify({
+            response               : req.body,
+            expectedOrigin         : ORIGINS,
+            expectedRPID           : [getRpId(req), 'hypervault.com', 'localhost'],
+            requireUserVerification: true,   // Empreinte, visage ou code PIN obligatoire
+            ...options,
+        });
+    } catch (err) {
+        return { verified: false, reason: err.message.slice(0, 200) };
+    }
+};
+
 // ── Middleware : vérifie le token "en attente" après vérification du mot de passe ──
 const requirePendingAuth = (req, res, next) => {
     const token = req.cookies?.jwt_pending;
@@ -72,7 +89,7 @@ const registerOptions = async (req, res) => {
             excludeCredentials,
             authenticatorSelection: {
                 authenticatorAttachment: 'cross-platform', // Force l'invite Smartphone (QR Code / Bluetooth)
-                userVerification       : 'preferred',      // Tolérant selon les téléphones
+                userVerification       : 'required',       // Empreinte, visage ou code PIN obligatoire
                 residentKey            : 'preferred',      // Indispensable pour Android Google Password Manager
             },
         });
@@ -104,19 +121,13 @@ const registerVerify = async (req, res) => {
         const expectedChallenge = await WebAuthnModel.getChallenge(userId);
         if (!expectedChallenge) return res.status(400).json({ error: 'Aucun challenge en cours. Recommencez.' });
 
-        const verification = await verifyRegistrationResponse({
-            response              : req.body,
-            expectedChallenge,
-            expectedOrigin        : ORIGINS,
-            expectedRPID          : [getRpId(req), 'hypervault.com', 'localhost'],
-            requireUserVerification: false,
-        });
+        const { verified, registrationInfo, reason } = await verifyResponse(verifyRegistrationResponse, req, { expectedChallenge });
 
         await WebAuthnModel.clearChallenge(userId);
 
-        const { verified, registrationInfo } = verification;
         if (!verified || !registrationInfo) {
-            return res.status(400).json({ error: 'Vérification biométrique échouée.' });
+            await AuditService.log({ action: 'WEBAUTHN_REGISTER_FAILED', userId, details: { reason }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
+            return res.status(400).json({ error: 'Passkey not registered. Confirm with your fingerprint, face or screen lock PIN, then try again.' });
         }
 
         const { credentialID, credentialPublicKey, counter } = registrationInfo;
@@ -168,7 +179,7 @@ const loginOptions = async (req, res) => {
 
         const options = await generateAuthenticationOptions({
             rpID            : getRpId(req),
-            userVerification: 'preferred',
+            userVerification: 'required',   // Empreinte, visage ou code PIN obligatoire
             allowCredentials,
         });
 
@@ -195,12 +206,8 @@ const loginVerify = async (req, res) => {
             return res.status(401).json({ error: 'Unrecognized credential.' });
         }
 
-        const verification = await verifyAuthenticationResponse({
-            response              : req.body,
+        const { verified, authenticationInfo, reason } = await verifyResponse(verifyAuthenticationResponse, req, {
             expectedChallenge,
-            expectedOrigin        : ORIGINS,
-            expectedRPID          : [getRpId(req), 'hypervault.com', 'localhost'],
-            requireUserVerification: false,
             authenticator: {
                 credentialID        : Buffer.from(dbCred.credential_id, 'base64url'),
                 credentialPublicKey : Buffer.from(dbCred.credential_public_key, 'base64'),
@@ -211,9 +218,8 @@ const loginVerify = async (req, res) => {
 
         await WebAuthnModel.clearChallenge(userId);
 
-        const { verified, authenticationInfo } = verification;
         if (!verified) {
-            await AuditService.log({ action: 'WEBAUTHN_LOGIN_FAILED', userId, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
+            await AuditService.log({ action: 'WEBAUTHN_LOGIN_FAILED', userId, details: { reason: reason || 'Invalid signature' }, ip: req.ip, userAgent: req.headers['user-agent'], success: false });
             return res.status(401).json({ error: 'Biometric verification failed.' });
         }
 

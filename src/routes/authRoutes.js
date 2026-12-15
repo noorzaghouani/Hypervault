@@ -2,7 +2,7 @@
 const express        = require('express');
 const router         = express.Router();
 const rateLimit      = require('express-rate-limit');
-const { requireAuth }    = require('../middlewares/authMiddleware');
+const { requireAuth, requirePassword } = require('../middlewares/authMiddleware');
 const authController     = require('../controllers/authController');
 const webAuthnController = require('../controllers/webAuthnController');
 const { requirePendingAuth } = webAuthnController;
@@ -12,9 +12,10 @@ const loginLimiter = rateLimit({
     handler: (req, res) => res.status(429).json({ error: 'Too many login attempts. Please wait 1 minute.' })
 });
 
+// Shared by every route that checks the current password, so guesses add up across them
 const passwordLimiter = rateLimit({
     windowMs: 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: 'Too many password change attempts.' })
+    handler: (req, res) => res.status(429).json({ error: 'Too many password attempts. Please wait 1 minute.' })
 });
 
 const webAuthnLimiter = rateLimit({
@@ -28,11 +29,11 @@ router.post('/logout',          requireAuth,                           authContr
 router.get('/me',               requireAuth,                           authController.me);
 router.post('/change-password', requireAuth, passwordLimiter,          authController.changePassword);
 
-// ── WebAuthn — Enregistrement (utilisateur connecté) ─────────────────────────
-router.post('/webauthn/register-options', requireAuth,     webAuthnLimiter, webAuthnController.registerOptions);
+// ── WebAuthn — Enregistrement (utilisateur connecté, mot de passe reconfirmé) ─
+router.post('/webauthn/register-options', requireAuth,     passwordLimiter, requirePassword, webAuthnController.registerOptions);
 router.post('/webauthn/register-verify',  requireAuth,     webAuthnLimiter, webAuthnController.registerVerify);
 router.get('/webauthn/status',            requireAuth,                       webAuthnController.status);
-router.delete('/webauthn/remove',         requireAuth,                       webAuthnController.remove);
+router.delete('/webauthn/remove',         requireAuth,     passwordLimiter, requirePassword, webAuthnController.remove);
 
 // ── WebAuthn — Login MFA (après validation du mot de passe) ──────────────────
 router.post('/webauthn/login-options', requirePendingAuth, webAuthnLimiter, webAuthnController.loginOptions);
