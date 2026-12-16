@@ -1,12 +1,4 @@
 'use strict';
-/**
- * Creates the restricted MySQL account used by HyperVault and saves it in .env:
- *
- *     node scripts/create-db-user.js
- *
- * Running it again gives the account a new password. The MySQL administrator defaults to root
- * without a password (XAMPP); otherwise set DB_ADMIN_USER and DB_ADMIN_PASSWORD for this command.
- */
 const crypto = require('crypto');
 const fs     = require('fs');
 const mysql  = require('mysql2/promise');
@@ -28,7 +20,6 @@ const createDbUser = async () => {
         await admin.end();
     }
 
-    // Make sure the account works before .env points to it
     const app = await mysql.createConnection({ host: process.env.DB_HOST || 'localhost', user, password, database });
     await app.query('SELECT 1 FROM users LIMIT 1');
     await app.end();

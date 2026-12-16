@@ -1,4 +1,3 @@
-# Certificate of the local server, created by scripts/setup.js
 [req]
 prompt             = no
 distinguished_name = name
@@ -10,6 +9,6 @@ CN = hypervault.com
 
 [extensions]
 basicConstraints = critical, CA:FALSE
-keyUsage         = critical, digitalSignature, keyEncipherment
+keyUsage         = critical, digitalSignature
 extendedKeyUsage = serverAuth
 subjectAltName   = DNS:hypervault.com, DNS:localhost, IP:127.0.0.1, IP:::1
