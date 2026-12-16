@@ -1,4 +1,0 @@
-# HyperVault is served by Node.js over HTTPS only (npm start).
-# The project lives in XAMPP's htdocs, so without this rule Apache would also publish the whole
-# folder over plain HTTP, including .env, certs/, .git/ and seeds.config.json.
-Require all denied
