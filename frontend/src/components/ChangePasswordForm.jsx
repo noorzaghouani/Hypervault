@@ -1,19 +1,16 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { AlertCircle, CheckCircle, Eye, EyeOff } from 'lucide-react'
-import api from '../api/axios'
+import api, { initCsrf } from '../api/axios'
 import PasswordStrengthBar from './ui/PasswordStrengthBar'
 
 const POLICY = [
-  'At least 12 characters',
-  'One uppercase (A-Z) and lowercase (a-z)',
-  'At least one digit (0-9)',
-  'At least one special character (!@#$%…)',
+  'At least 15 characters. A short sentence works well: no symbol or digit is needed',
+  'Your name, "password" and "hypervault" do not count',
+  'No word repeated, no keys that follow each other, no password already stolen elsewhere',
   'Different from the current password'
 ]
 
-// Declared OUTSIDE the parent component to avoid re-creation on every render
-// (which caused cursor-loss on every keystroke)
 function PwdField({ id, label, value, onChange, autoComplete, placeholder }) {
   const [show, setShow] = useState(false)
   return (
@@ -38,7 +35,6 @@ function PwdField({ id, label, value, onChange, autoComplete, placeholder }) {
   )
 }
 
-// Used by the Change Password page and by the first login
 export default function ChangePasswordForm({ currentLabel = 'Current Password', submitLabel = 'Change Password Securely', onChanged }) {
   const [current, setCurrent] = useState('')
   const [newPwd,  setNew]     = useState('')
@@ -46,7 +42,8 @@ export default function ChangePasswordForm({ currentLabel = 'Current Password', 
 
   const mutation = useMutation({
     mutationFn: () => api.post('/auth/change-password', { current_password: current, new_password: newPwd, confirm_password: confirm }),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await initCsrf()
       setCurrent('')
       setNew('')
       setConfirm('')
@@ -80,7 +77,7 @@ export default function ChangePasswordForm({ currentLabel = 'Current Password', 
       <div className="pt-2 border-t border-slate-100" />
 
       <div>
-        <PwdField id="new-password" label="New Password" value={newPwd} onChange={setNew} autoComplete="new-password" placeholder="Min 12 chars, upper, lower, digit, special" />
+        <PwdField id="new-password" label="New Password" value={newPwd} onChange={setNew} autoComplete="new-password" placeholder="For example four words that mean something to you" />
         <PasswordStrengthBar password={newPwd} />
       </div>
 
@@ -92,8 +89,8 @@ export default function ChangePasswordForm({ currentLabel = 'Current Password', 
       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
         <p className="font-bold text-slate-700 mb-2">Password Policy</p>
         {POLICY.map(rule => (
-          <div key={rule} className="flex items-center gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
+          <div key={rule} className="flex items-start gap-2">
+            <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
             {rule}
           </div>
         ))}

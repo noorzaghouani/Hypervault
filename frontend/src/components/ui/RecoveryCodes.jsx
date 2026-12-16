@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Check, Copy, Download, KeyRound } from 'lucide-react'
 
-// Shows new recovery codes, the only time they can be read
 export default function RecoveryCodes({ codes, onDone }) {
   const [copied, setCopied] = useState(false)
 
@@ -42,7 +41,7 @@ export default function RecoveryCodes({ codes, onDone }) {
 
       <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 select-text">
         {codes.map(code => (
-          <li key={code} className="bg-white border border-amber-200 rounded-lg px-3 py-2 text-center font-mono text-sm font-semibold text-slate-900 tracking-wide">{code}</li>
+          <li key={code} className="bg-white border border-amber-200 rounded-lg px-2 py-2 text-center font-mono text-[11px] sm:text-xs font-semibold text-slate-900 break-words">{code}</li>
         ))}
       </ul>
 

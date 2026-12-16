@@ -32,7 +32,6 @@ export default function Sidebar({ open, onClose }) {
 
   return (
     <aside className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#1b3b36] text-slate-200 flex-shrink-0 flex flex-col overflow-y-auto shadow-xl select-none transition-all duration-200 lg:static lg:translate-x-0 lg:visible ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}>
-      {/* Brand */}
       <div className="p-6 border-b border-white/10 flex items-center gap-3">
         <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-950/40">
           <Shield className="w-5 h-5" />
@@ -46,7 +45,6 @@ export default function Sidebar({ open, onClose }) {
         </button>
       </div>
 
-      {/* User Profile Pill (Modern Ghost & Badge style) */}
       <div className="p-4 mx-4 my-4 rounded-2xl bg-black/20 border border-white/10 flex items-center gap-3">
         <div className="w-9 h-9 rounded-full bg-emerald-500 text-white font-bold text-sm flex items-center justify-center shadow-sm flex-shrink-0">
           {user?.username?.charAt(0).toUpperCase()}
@@ -60,7 +58,6 @@ export default function Sidebar({ open, onClose }) {
         </div>
       </div>
 
-      {/* Navigation */}
       <nav className="flex-1 px-4 space-y-1.5">
         <p className="px-3 text-[10px] font-bold text-[#7ca49d] uppercase tracking-wider mb-2">Main Menu</p>
         {navItem('/dashboard', <LayoutDashboard className="w-5 h-5" />, 'Dashboard')}
@@ -81,10 +78,9 @@ export default function Sidebar({ open, onClose }) {
         </div>
       </nav>
 
-      {/* Logout Button (Ghost Style) */}
       <div className="p-4 border-t border-white/10">
         <button
-          onClick={logout}
+          onClick={() => logout()}
           className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-white/5 hover:bg-rose-500/20 text-rose-300 text-xs font-bold border-2 border-rose-400/40 hover:border-rose-400 transition-all shadow-xs"
         >
           <span className="w-2 h-2 rounded-full bg-rose-400" />

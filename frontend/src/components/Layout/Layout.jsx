@@ -4,7 +4,6 @@ import Sidebar from './Sidebar'
 import Header from './Header'
 
 export default function Layout({ children }) {
-  // Below the "lg" width (phones and tablets), the menu slides over the page
   const [menuOpen, setMenuOpen] = useState(false)
   const { pathname } = useLocation()
 

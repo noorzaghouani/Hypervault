@@ -21,7 +21,6 @@ export const SHARE_TARGETS = [
   { value: 'all',         label: 'All roles' }
 ]
 
-// What follows "SHARED WITH". Only those who manage the document receive the names.
 export const sharedWithLabel = ({ classification, shared_with, named, recipients }) => {
   if (classification !== 'SHARED WITH') return null
   if (!named) return SHARE_TARGETS.find(target => target.value === shared_with)?.label
@@ -31,11 +30,12 @@ export const sharedWithLabel = ({ classification, shared_with, named, recipients
 
 export const fileTypeOf = (name) => name.split('.').pop().toLowerCase()
 
-export const formatSize = (bytes) => bytes >= 1024 * 1024
-  ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  : `${Math.max(1, Math.round(bytes / 1024))} KB`
+export const formatSize = (bytes) => {
+  if (bytes >= 1024 ** 3) return `${+(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${bytes === 0 ? 0 : Math.max(1, Math.round(bytes / 1024))} KB`
+}
 
-// Immediate answer before uploading. The server checks again, including what the file contains.
 export const checkFile = (file) => {
   if (!Object.hasOwn(FILE_TYPES, fileTypeOf(file.name))) return 'Only PDF, Word (.docx) and Excel (.xlsx) files are accepted.'
   if (file.size > MAX_FILE_MB * 1024 * 1024) return `The file is larger than ${MAX_FILE_MB} MB.`

@@ -7,8 +7,8 @@ import Modal from '../components/ui/Modal'
 import PasswordModal from '../components/ui/PasswordModal'
 import Toast from '../components/ui/Toast'
 import { useToast } from '../hooks/useToast'
-import PasswordStrengthBar from '../components/ui/PasswordStrengthBar'
-import { Users, Plus, RotateCcw, Shield, Eye, EyeOff, X, Lock, Unlock, UserX, UserCheck, AlertCircle, Fingerprint, Smartphone } from 'lucide-react'
+import { ROLE_LABELS } from '../constants/roles'
+import { Users, Plus, RotateCcw, Shield, ShieldAlert, X, Lock, Unlock, UserX, UserCheck, AlertCircle, Fingerprint, Smartphone } from 'lucide-react'
 
 const ROLES = [
   { value: 'employee',    label: 'Employee',    color: 'text-teal-700 border-teal-400 bg-teal-50' },
@@ -21,7 +21,7 @@ export default function AdminUsersPage() {
   const { user: me } = useAuth()
   const { toasts, toast, dismiss } = useToast()
   const [showCreate, setShowCreate] = useState(false)
-  const [lostPhone, setLostPhone]   = useState(null)   // user whose passkey is about to be removed
+  const [pending, setPending]       = useState(null)
   const [pwdError, setPwdError]     = useState('')
   const [tempPwd, setTempPwd]       = useState(null)
 
@@ -32,57 +32,76 @@ export default function AdminUsersPage() {
 
   const users = data?.users || []
 
-  const onError = (err) => toast({ type: 'error', message: err.response?.data?.error || 'Action failed.' })
-  const invalidate = () => { qc.invalidateQueries(['admin-users']); qc.invalidateQueries(['dashboard']) }
-
-  const toggleMut = useMutation({
-    mutationFn: ({ id }) => api.post(`/admin/users/${id}/toggle`),
-    onSuccess: () => { invalidate(); toast({ type: 'success', message: 'Account status updated.' }) },
-    onError
-  })
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['admin-users'] })
+    qc.invalidateQueries({ queryKey: ['dashboard'] })
+  }
 
   const unlockMut = useMutation({
     mutationFn: ({ id }) => api.post(`/admin/users/${id}/unlock`),
     onSuccess: () => { invalidate(); toast({ type: 'success', message: 'Account unlocked.' }) },
-    onError
+    onError: (err) => toast({ type: 'error', message: err.response?.data?.error || 'Action failed.' })
   })
 
-  const roleMut = useMutation({
-    mutationFn: ({ id, role }) => api.post(`/admin/users/${id}/role`, { role }),
-    onSuccess: () => { invalidate(); toast({ type: 'success', message: 'Role updated.' }) },
-    onError
+  const ask = (action) => { setPwdError(''); setPending(action) }
+
+  const confirmMut = useMutation({
+    mutationFn: (password) => api.post(`/admin/users/${pending.user.id}/${pending.path}`, { ...pending.body, current_password: password }),
+    onSuccess: ({ data }) => { setPending(null); invalidate(); pending.onDone(data) },
+    onError: (err) => setPwdError(err.response?.data?.error || 'Action failed.')
   })
 
-  const resetMut = useMutation({
-    mutationFn: ({ id }) => api.post(`/admin/users/${id}/reset-password`),
-    onSuccess: (res) => { invalidate(); setTempPwd(res.data); toast({ type: 'success', message: 'Password reset. Temp password shown below.' }) },
-    onError
+  const askRole = (u, role) => ask({
+    user: u, path: 'role', body: { role },
+    title: `${u.username}: ${ROLE_LABELS[role]}`,
+    message: `Change the role from ${ROLE_LABELS[u.role]} to ${ROLE_LABELS[role]}? They will have to log in again.`,
+    confirmLabel: 'Change role',
+    onDone: () => toast({ type: 'success', message: 'Role updated.' })
   })
 
-  const passkeyMut = useMutation({
-    mutationFn: (password) => api.post(`/admin/users/${lostPhone.id}/reset-passkey`, { current_password: password }),
-    onSuccess: (res) => { setLostPhone(null); invalidate(); toast({ type: 'success', title: 'Passkey removed', message: res.data.message }) },
-    onError: (err) => setPwdError(err.response?.data?.error || 'Failed to remove the passkey.')
+  const askToggle = (u) => ask({
+    user: u, path: 'toggle',
+    title: `${u.is_active ? 'Disable' : 'Enable'} ${u.username}`,
+    message: u.is_active ? 'They are logged out at once and can no longer log in.' : 'They will be able to log in again.',
+    confirmLabel: u.is_active ? 'Disable account' : 'Enable account',
+    danger: u.is_active,
+    onDone: () => toast({ type: 'success', message: 'Account status updated.' })
+  })
+
+  const askReset = (u) => ask({
+    user: u, path: 'reset-password',
+    title: `New password for ${u.username}`,
+    message: 'Their password stops working. You will get a temporary one to give them. Make sure the request really comes from them.',
+    confirmLabel: 'Reset password',
+    onDone: (data) => { setTempPwd(data); toast({ type: 'success', message: 'Password reset. Temporary password shown below.' }) }
+  })
+
+  const askPasskey = (u) => ask({
+    user: u, path: 'reset-passkey',
+    title: `Lost phone: ${u.username}`,
+    message: 'Their passkey and recovery codes are removed: the password alone will open the account. Make sure the request really comes from them.',
+    confirmLabel: 'Remove passkey',
+    danger: true,
+    onDone: (data) => toast({ type: 'success', title: 'Passkey removed', message: data.message })
   })
 
   return (
     <div className="max-w-7xl space-y-6">
       <Toast toasts={toasts} dismiss={dismiss} />
 
-      {lostPhone && (
+      {pending && (
         <PasswordModal
-          title={`Lost phone: ${lostPhone.username}`}
-          message="Their passkey and recovery codes are removed: the password alone will open the account. Make sure the request really comes from them."
-          confirmLabel="Remove passkey"
-          confirmClass="bg-rose-600 hover:bg-rose-700 text-white"
+          title={pending.title}
+          message={pending.message}
+          confirmLabel={pending.confirmLabel}
+          confirmClass={pending.danger ? 'bg-rose-600 hover:bg-rose-700 text-white' : undefined}
           error={pwdError}
-          busy={passkeyMut.isPending}
-          onConfirm={(password) => { setPwdError(''); passkeyMut.mutate(password) }}
-          onCancel={() => setLostPhone(null)}
+          busy={confirmMut.isPending}
+          onConfirm={(password) => { setPwdError(''); confirmMut.mutate(password) }}
+          onCancel={() => setPending(null)}
         />
       )}
 
-      {/* Temp password banner */}
       {tempPwd && (
         <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex items-start justify-between gap-4">
           <div>
@@ -91,15 +110,14 @@ export default function AdminUsersPage() {
               User: <strong>{tempPwd.username}</strong> — Temp password:{' '}
               <code className="bg-amber-100 px-2 py-0.5 rounded font-mono text-amber-900 select-all break-all">{tempPwd.tempPassword}</code>
             </p>
-            <p className="text-amber-600 text-xs mt-1">Communicate this securely: it will disappear when dismissed. {tempPwd.username} will have to replace it at the next login.</p>
+            <p className="text-amber-700 text-xs mt-1">Give it to them in person or by phone: it will not be shown again. It works for 72 hours, and {tempPwd.username} will have to replace it at the next login.</p>
           </div>
-          <button onClick={() => setTempPwd(null)} className="text-amber-500 hover:text-amber-700">
+          <button onClick={() => setTempPwd(null)} aria-label="Hide the password" className="text-amber-500 hover:text-amber-700">
             <X className="w-5 h-5" />
           </button>
         </div>
       )}
 
-      {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
@@ -117,7 +135,6 @@ export default function AdminUsersPage() {
         </button>
       </div>
 
-      {/* Users table */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">
@@ -136,7 +153,7 @@ export default function AdminUsersPage() {
             </thead>
             <tbody className="divide-y divide-slate-50">
               {users.map(u => {
-                const isLocked = u.locked_until && new Date(u.locked_until) > new Date()
+                const blocked = u.tampered
                 return (
                   <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="px-3 sm:px-6 py-4">
@@ -147,11 +164,17 @@ export default function AdminUsersPage() {
                         <div>
                           <p className="font-semibold text-slate-800 flex items-center gap-1.5">
                             {u.username}
-                            {Boolean(u.has_passkey) && <span title="Passkey registered"><Fingerprint className="w-3.5 h-3.5 text-emerald-600" /></span>}
+                            {u.has_passkey && <span title="Passkey registered"><Fingerprint className="w-3.5 h-3.5 text-emerald-600" /></span>}
                           </p>
                           <p className="text-xs text-slate-400 truncate max-w-[100px] sm:max-w-[160px]">{u.email}</p>
-                          {(!u.is_active || isLocked) && <p className="text-xs font-bold text-rose-600 md:hidden">{isLocked ? 'Locked' : 'Disabled'}</p>}
-                          {Boolean(u.must_change_password) && <p className="text-xs font-semibold text-amber-700">Temporary password</p>}
+                          {(!u.is_active || u.locked) && <p className="text-xs font-bold text-rose-600 md:hidden">{u.locked ? 'Locked' : 'Disabled'}</p>}
+                          {u.must_change_password && <p className="text-xs font-semibold text-amber-700">Temporary password</p>}
+                          {blocked && (
+                            <p className="flex items-start gap-1 text-xs font-bold text-rose-700 max-w-[220px]">
+                              <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                              Modified outside HyperVault and blocked. On the server: node scripts/repair.js
+                            </p>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -159,8 +182,10 @@ export default function AdminUsersPage() {
                       <div className="flex items-center gap-2">
                         <span className="hidden lg:block whitespace-nowrap"><RoleBadge role={u.role} /></span>
                         <select
-                          defaultValue={u.role}
-                          onChange={e => roleMut.mutate({ id: u.id, role: e.target.value })}
+                          value={u.role}
+                          disabled={blocked}
+                          aria-label={`Role of ${u.username}`}
+                          onChange={e => askRole(u, e.target.value)}
                           className="text-xs border border-slate-200 rounded-lg px-1 sm:px-2 py-1 text-slate-600 bg-white focus:outline-none focus:border-indigo-400"
                         >
                           {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
@@ -173,7 +198,7 @@ export default function AdminUsersPage() {
                           <span className={`w-1.5 h-1.5 rounded-full ${u.is_active ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                           {u.is_active ? 'Active' : 'Disabled'}
                         </span>
-                        {isLocked && (
+                        {u.locked && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 w-fit">
                             <Lock className="w-3 h-3" />
                             Locked
@@ -185,13 +210,13 @@ export default function AdminUsersPage() {
                       {u.last_login ? new Date(u.last_login).toLocaleString() : 'Never'}
                     </td>
                     <td className="px-1 sm:px-6 py-4">
-                      <div className="flex items-center gap-0.5 sm:gap-1.5 justify-end">
-                        <button onClick={() => toggleMut.mutate({ id: u.id })}
+                      <div className={`flex items-center gap-0.5 sm:gap-1.5 justify-end ${blocked ? 'invisible' : ''}`}>
+                        <button onClick={() => askToggle(u)}
                           title={u.is_active ? 'Disable account' : 'Enable account'}
                           className={`p-2 rounded-xl transition-colors ${u.is_active ? 'text-slate-400 hover:bg-rose-50 hover:text-rose-600' : 'text-slate-400 hover:bg-emerald-50 hover:text-emerald-600'}`}>
                           {u.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
                         </button>
-                        {isLocked && (
+                        {u.locked && (
                           <button onClick={() => unlockMut.mutate({ id: u.id })}
                             title="Unlock account"
                             className="p-2 rounded-xl text-slate-400 hover:bg-amber-50 hover:text-amber-600 transition-colors">
@@ -199,14 +224,14 @@ export default function AdminUsersPage() {
                           </button>
                         )}
                         {u.id !== me?.id && (
-                          <button onClick={() => resetMut.mutate({ id: u.id })}
+                          <button onClick={() => askReset(u)}
                             title="Reset password"
                             className="p-2 rounded-xl text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 transition-colors">
                             <RotateCcw className="w-4 h-4" />
                           </button>
                         )}
-                        {Boolean(u.has_passkey) && u.id !== me?.id && (
-                          <button onClick={() => { setPwdError(''); setLostPhone(u) }}
+                        {u.has_passkey && u.id !== me?.id && (
+                          <button onClick={() => askPasskey(u)}
                             title="Lost phone: remove the passkey"
                             className="p-2 rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors">
                             <Smartphone className="w-4 h-4" />
@@ -222,9 +247,8 @@ export default function AdminUsersPage() {
         )}
       </div>
 
-      {/* Create user modal */}
       {showCreate && <CreateUserModal onClose={() => setShowCreate(false)} onCreated={(d) => {
-        qc.invalidateQueries(['admin-users'])
+        invalidate()
         setTempPwd(d)
         setShowCreate(false)
         toast({ type: 'success', title: 'User created', message: `${d.username} has been added.` })
@@ -234,8 +258,7 @@ export default function AdminUsersPage() {
 }
 
 function CreateUserModal({ onClose, onCreated }) {
-  const [form, setForm]     = useState({ username: '', email: '', role: 'employee', password: '' })
-  const [showPwd, setShow]  = useState(false)
+  const [form, setForm]     = useState({ username: '', email: '', role: 'employee', current_password: '' })
   const [error, setError]   = useState('')
   const [loading, setLoad]  = useState(false)
 
@@ -291,18 +314,15 @@ function CreateUserModal({ onClose, onCreated }) {
           </select>
         </div>
 
-        <div>
-          <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Temporary Password *</label>
-          <div className="relative">
-            <input type={showPwd ? 'text' : 'password'} value={form.password} onChange={e => set('password', e.target.value)}
-              required placeholder="Min 12 chars, upper/lower/digit/special"
-              className="w-full px-4 py-2.5 rounded-xl border-2 border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-emerald-600 transition-colors pr-10" />
-            <button type="button" onClick={() => setShow(!showPwd)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
-              {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-          <PasswordStrengthBar password={form.password} />
-          <p className="text-xs text-slate-500 mt-1.5">They will have to choose their own at the first login.</p>
+        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+          HyperVault creates a temporary password, valid for 72 hours and shown once. They will choose their own at the first login.
+        </p>
+
+        <div className="pt-3 border-t border-slate-100">
+          <label htmlFor="admin-password" className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">Your current password *</label>
+          <input id="admin-password" type="password" value={form.current_password} onChange={e => set('current_password', e.target.value)}
+            required autoComplete="current-password"
+            className="w-full px-4 py-2.5 rounded-xl border-2 border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-emerald-600 transition-colors" />
         </div>
 
         <div className="flex gap-3 pt-2">

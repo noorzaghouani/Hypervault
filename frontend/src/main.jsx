@@ -8,9 +8,15 @@ import './index.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, staleTime: 30000, refetchOnWindowFocus: false }
+    queries: {
+      retry: (failures, err) => failures < (err.response?.status === 503 ? 5 : 1),
+      staleTime: 30000,
+      refetchOnWindowFocus: false
+    }
   }
 })
+
+window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload() })
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

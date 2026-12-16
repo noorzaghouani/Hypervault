@@ -16,7 +16,6 @@ export async function initCsrf() {
   } catch {}
 }
 
-// Sends a form that may contain a file. onProgress receives the percentage sent.
 export function sendForm(method, url, form, onProgress) {
   return api.request({
     method,
@@ -38,11 +37,14 @@ api.interceptors.request.use(config => {
 api.interceptors.response.use(
   res => res,
   async err => {
-    if (err.response?.status === 401) {
-      await initCsrf().catch(() => {})
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
-      }
+    const { status, data } = err.response ?? {}
+
+    if (status === 403 && data?.code === 'CSRF' && !err.config.retried) {
+      await initCsrf()
+      return api.request({ ...err.config, retried: true })
+    }
+    if (status === 401 && window.location.pathname !== '/login') {
+      window.location.href = data?.code === 'SESSION_ENDED' ? '/login?ended' : '/login'
     }
     return Promise.reject(err)
   }

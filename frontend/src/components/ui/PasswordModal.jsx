@@ -2,13 +2,10 @@ import { useState } from 'react'
 import { AlertCircle, Eye, EyeOff, Lock } from 'lucide-react'
 import Modal from './Modal'
 
-// Asks for the current password before a sensitive action.
-// Render it only while it is needed, so the typed password disappears with the dialog.
 export default function PasswordModal({ title, message, confirmLabel = 'Confirm', confirmClass = 'bg-emerald-600 hover:bg-emerald-700 text-white', error, busy = false, onConfirm, onCancel }) {
   const [password, setPassword] = useState('')
   const [show, setShow]         = useState(false)
 
-  // Closing while the request is running would hide its result, not cancel it
   const cancel = () => { if (!busy) onCancel() }
 
   const handleSubmit = (e) => {

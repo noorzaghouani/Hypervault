@@ -6,9 +6,6 @@ import { ACCEPTED_FILES, CLASSIFICATIONS, MAX_FILE_MB, checkFile, fileTypeOf, fo
 
 const labelClass = 'block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5'
 
-// Shared by the creation and edit pages. When editing, `currentFile` is the file already stored and
-// `initial.version` the version being changed: the server refuses to overwrite a newer one.
-// `onSubmit(form, onProgress)` sends the form and rejects if the server refuses it.
 export default function DocumentForm({ initial = {}, ownerId, currentFile, submitLabel, onSubmit, onCancel }) {
   const [title, setTitle]           = useState(initial.title ?? '')
   const [classification, setClass]  = useState(initial.classification ?? 'PRIVATE')
@@ -17,7 +14,7 @@ export default function DocumentForm({ initial = {}, ownerId, currentFile, submi
   const [file, setFile]             = useState(null)
   const [dragging, setDragging]     = useState(false)
   const [error, setError]           = useState('')
-  const [progress, setProgress]     = useState(null)   // percentage sent, null when not saving
+  const [progress, setProgress]     = useState(null)
 
   const saving = progress !== null
 
@@ -69,7 +66,6 @@ export default function DocumentForm({ initial = {}, ownerId, currentFile, submi
   return (
     <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 sm:p-6 space-y-6">
 
-      {/* File */}
       <div>
         <span className={labelClass}>File *</span>
         {shown && (
@@ -110,7 +106,6 @@ export default function DocumentForm({ initial = {}, ownerId, currentFile, submi
         </label>
       </div>
 
-      {/* Title */}
       <div>
         <label htmlFor="document-title" className={labelClass}>Title *</label>
         <input
@@ -126,7 +121,6 @@ export default function DocumentForm({ initial = {}, ownerId, currentFile, submi
         />
       </div>
 
-      {/* Classification */}
       <div>
         <span className={labelClass}>Classification *</span>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -156,7 +150,6 @@ export default function DocumentForm({ initial = {}, ownerId, currentFile, submi
         </div>
       )}
 
-      {/* Actions */}
       <div className="flex gap-3 pt-2">
         <button type="button" onClick={onCancel} disabled={saving}
           className="flex-1 py-3 rounded-xl border-2 border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60 transition-colors">

@@ -22,7 +22,15 @@ const ACTION_COLORS = {
   UPLOAD_REJECTED : 'bg-rose-100 text-rose-700',
   AUDIT_EXPORTED  : 'bg-teal-100 text-teal-700',
   PASSWORD_CHANGED: 'bg-emerald-100 text-emerald-700',
-  PASSWORD_RESET  : 'bg-amber-100 text-amber-700'
+  PASSWORD_RESET  : 'bg-amber-100 text-amber-700',
+  LOGIN_BLOCKED   : 'bg-rose-100 text-rose-700',
+  LIMIT_REACHED   : 'bg-rose-100 text-rose-700',
+  CSRF_REFUSED    : 'bg-rose-100 text-rose-700',
+  SESSION_REFUSED : 'bg-rose-100 text-rose-700',
+  INVALID_REQUEST : 'bg-rose-100 text-rose-700',
+  ACCOUNT_REPAIRED: 'bg-amber-100 text-amber-700',
+  AUDIT_TRAIL_ACCEPTED: 'bg-amber-100 text-amber-700',
+  KEYS_REPLACED   : 'bg-violet-100 text-violet-700'
 }
 
 export default function AuditLogsPage() {
@@ -58,7 +66,6 @@ export default function AuditLogsPage() {
   return (
     <div className="max-w-7xl space-y-6">
 
-      {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-teal-100 flex items-center justify-center flex-shrink-0">
@@ -76,7 +83,6 @@ export default function AuditLogsPage() {
         </button>
       </div>
 
-      {/* Stats strip */}
       {topActions.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {topActions.map(s => (
@@ -90,7 +96,6 @@ export default function AuditLogsPage() {
         </div>
       )}
 
-      {/* Search */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
         <div className="relative">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -102,7 +107,6 @@ export default function AuditLogsPage() {
         </div>
       </div>
 
-      {/* Logs table */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">

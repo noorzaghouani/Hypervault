@@ -31,7 +31,6 @@ export default function Header({ menuOpen, onOpenMenu }) {
         </p>
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
-        {/* System Status Ghost Badge */}
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white text-emerald-700 border-2 border-emerald-400 shadow-xs whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
           System Online

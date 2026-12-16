@@ -30,7 +30,7 @@ export default function DocumentCreatePage() {
         </div>
         <div>
           <h2 className="text-xl font-bold text-slate-900">Add a Document</h2>
-          <p className="text-sm text-slate-500">Encrypted with AES-256-GCM · Signed with RSA-2048</p>
+          <p className="text-sm text-slate-500">Encrypted with AES-256-GCM · Signed with Ed25519</p>
         </div>
       </div>
 

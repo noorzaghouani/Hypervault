@@ -9,14 +9,14 @@ import Toast from '../components/ui/Toast'
 import { useToast } from '../hooks/useToast'
 import { Fingerprint, ShieldCheck, ShieldOff, Smartphone, Trash2, Wifi, AlertCircle, CheckCircle2, KeyRound, Loader2 } from 'lucide-react'
 
-export default function WebAuthnSetupPage() {
+export default function WebAuthnSetupPage({ onReady }) {
   const qc = useQueryClient()
-  const { user } = useAuth()
+  const { user, setUser } = useAuth()
   const { toasts, toast, dismiss } = useToast()
   const [registering, setRegistering] = useState(false)
   const [error, setError] = useState('')
-  const [confirming, setConfirming] = useState(null)   // 'register' | 'remove' | 'codes' while the password is being asked
-  const [newCodes, setNewCodes] = useState(null)       // recovery codes just created, shown once
+  const [confirming, setConfirming] = useState(null)
+  const [newCodes, setNewCodes] = useState(null)
   const [pwdError, setPwdError] = useState('')
 
   const askPassword = (action) => {
@@ -36,6 +36,7 @@ export default function WebAuthnSetupPage() {
       setConfirming(null)
       setNewCodes(null)
       qc.invalidateQueries({ queryKey: ['webauthn-status'] })
+      if (required) return setUser({ ...user, mustRegisterPasskey: true })
       toast({ type: 'success', message: 'Biometric passkey removed successfully.' })
     },
     onError: (err) => setPwdError(err.response?.data?.error || 'Failed to remove passkey.')
@@ -60,7 +61,6 @@ export default function WebAuthnSetupPage() {
     setPwdError('')
     setRegistering(true)
     try {
-      // 1. Confirm the password and request options from server
       let options
       try {
         options = (await api.post('/auth/webauthn/register-options', { current_password: password })).data
@@ -70,13 +70,12 @@ export default function WebAuthnSetupPage() {
       }
       setConfirming(null)
 
-      // 2. Trigger native browser WebAuthn prompt (QR Code + Bluetooth to phone)
       const attResp = await startRegistration({ optionsJSON: options })
 
-      // 3. Send phone response for verification and storage
       const { data: result } = await api.post('/auth/webauthn/register-verify', attResp)
 
       setNewCodes(result.recoveryCodes ?? null)
+      if (!result.recoveryCodes) onReady?.()
       qc.invalidateQueries({ queryKey: ['webauthn-status'] })
       toast({ type: 'success', message: 'Biometric passkey registered successfully! Your next login is now protected.' })
     } catch (err) {
@@ -93,6 +92,7 @@ export default function WebAuthnSetupPage() {
   }
 
   const enrolled  = data?.enrolled || false
+  const required  = data?.required || false
   const codesLeft = data?.recoveryCodesLeft ?? 0
 
   return (
@@ -113,7 +113,9 @@ export default function WebAuthnSetupPage() {
       {confirming === 'remove' && (
         <PasswordModal
           title="Remove passkey"
-          message="Your account will then be protected by your password only."
+          message={required
+            ? 'Your account requires one: you will have to register another phone before anything else.'
+            : 'Your account will then be protected by your password only.'}
           confirmLabel="Remove passkey"
           confirmClass="bg-rose-600 hover:bg-rose-700 text-white"
           error={pwdError}
@@ -134,7 +136,6 @@ export default function WebAuthnSetupPage() {
         />
       )}
 
-      {/* Header */}
       <div className="flex items-center gap-3">
         <div className="w-11 h-11 rounded-xl bg-emerald-100 flex items-center justify-center flex-shrink-0">
           <Fingerprint className="w-6 h-6 text-emerald-700" />
@@ -152,7 +153,6 @@ export default function WebAuthnSetupPage() {
         </div>
       )}
 
-      {/* Current Status Card */}
       <div className={`rounded-2xl border-2 p-5 flex items-center gap-4 ${enrolled ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
         {isLoading ? (
           <Loader2 className="w-8 h-8 text-slate-400 animate-spin" />
@@ -188,7 +188,6 @@ export default function WebAuthnSetupPage() {
         )}
       </div>
 
-      {/* Error Alert */}
       {error && (
         <div className="flex items-start gap-3 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
           <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
@@ -196,9 +195,8 @@ export default function WebAuthnSetupPage() {
         </div>
       )}
 
-      {/* Recovery codes */}
       {newCodes ? (
-        <RecoveryCodes codes={newCodes} onDone={() => setNewCodes(null)} />
+        <RecoveryCodes codes={newCodes} onDone={() => { setNewCodes(null); onReady?.() }} />
       ) : enrolled && (
         <div className={`rounded-2xl border-2 p-5 flex flex-col sm:flex-row sm:items-center gap-4 ${codesLeft === 0 ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200'}`}>
           <KeyRound className={`w-6 h-6 flex-shrink-0 ${codesLeft === 0 ? 'text-amber-700' : 'text-slate-500'}`} />
@@ -219,7 +217,6 @@ export default function WebAuthnSetupPage() {
         </div>
       )}
 
-      {/* How it Works / Instructions */}
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-5">
         <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
           <Smartphone className="w-5 h-5 text-slate-500" />
@@ -244,7 +241,6 @@ export default function WebAuthnSetupPage() {
         </ol>
       </div>
 
-      {/* Action Buttons */}
       <div className="flex flex-col sm:flex-row gap-3">
         {!enrolled ? (
           <button

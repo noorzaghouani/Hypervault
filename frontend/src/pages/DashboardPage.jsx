@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { useAuth } from '../contexts/AuthContext'
 import api from '../api/axios'
 import RoleBadge from '../components/ui/RoleBadge'
 import {
@@ -10,7 +9,6 @@ import {
   AlertTriangle, AlertOctagon
 } from 'lucide-react'
 
-// ── Compact Interactive Security Calendar ────────────────────────────────────
 function SecurityCalendar() {
   const [currentDate, setCurrentDate] = useState(new Date())
 
@@ -80,18 +78,15 @@ function SecurityCalendar() {
           </div>
         </div>
 
-        {/* Weekdays */}
         <div className="grid grid-cols-7 text-center text-[9px] font-bold text-slate-400 mb-0.5">
           <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
         </div>
 
-        {/* Days grid */}
         <div className="grid grid-cols-7 gap-0.5 text-center min-h-[110px]">
           {days}
         </div>
       </div>
 
-        {/* Milestone Badge */}
       <div className="mt-1.5 p-1.5 bg-slate-50 rounded-lg border border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 rounded-md bg-white border border-slate-200 text-[#1b3b36] flex items-center justify-center shadow-xs">
@@ -110,7 +105,6 @@ function SecurityCalendar() {
   )
 }
 
-// ── Compact SVG Donut Chart ──────────────────────────────────────────────────
 function DonutChart({ counts }) {
   const total = (counts.PRIVATE || 0) + (counts['SHARED WITH'] || 0) + (counts.PUBLIC || 0)
   if (total === 0) {
@@ -139,13 +133,10 @@ function DonutChart({ counts }) {
       <div className="relative w-24 h-24 flex-shrink-0 flex items-center justify-center">
         <svg className="w-full h-full -rotate-90" viewBox="0 0 88 88">
           <circle cx="44" cy="44" r="34" fill="transparent" stroke="#f1f5f9" strokeWidth="11" />
-          {/* PRIVATE (Rose) */}
           <circle cx="44" cy="44" r="34" fill="transparent" stroke="#ef4444" strokeWidth="11"
             strokeDasharray={`${pvtStroke} ${circumference}`} strokeDashoffset={pvtOffset} />
-          {/* SHARED WITH (Amber) */}
           <circle cx="44" cy="44" r="34" fill="transparent" stroke="#f59e0b" strokeWidth="11"
             strokeDasharray={`${shdStroke} ${circumference}`} strokeDashoffset={shdOffset} />
-          {/* PUBLIC (Emerald) */}
           <circle cx="44" cy="44" r="34" fill="transparent" stroke="#10b981" strokeWidth="11"
             strokeDasharray={`${pubStroke} ${circumference}`} strokeDashoffset={pubOffset} />
         </svg>
@@ -182,9 +173,7 @@ function DonutChart({ counts }) {
   )
 }
 
-// ── Compact Full-Screen Dashboard Page ───────────────────────────────────────
 export default function DashboardPage() {
-  const { user } = useAuth()
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard'],
     queryFn: () => api.get('/dashboard').then(r => r.data)
@@ -207,7 +196,7 @@ export default function DashboardPage() {
     healthScore = 100,
     healthLevel = 'nominal',
     healthBadge = 'Subsystems Nominal',
-    healthMessage = 'Health score • Zero vulnerabilities detected',
+    healthMessage = '',
     pillars = {},
     isSuperAdmin
   } = data || {}
@@ -215,25 +204,13 @@ export default function DashboardPage() {
   const isCritical = healthLevel === 'critical'
   const isWarning  = healthLevel === 'warning'
 
-  const pillarsList = (pillars && Object.keys(pillars).length > 0)
-    ? pillars
-    : {
-        aes:       { name: 'AES-256-GCM', status: 'Active',    level: 'nominal', sub: 'Payload Vault' },
-        hmac:      { name: 'HMAC-SHA256', status: 'Verified',  level: 'nominal', sub: 'Anti-Tamper' },
-        rsa:       { name: 'RSA-2048',    status: 'Enforced',  level: 'nominal', sub: 'Signatures' },
-        zeroTrust: { name: 'Zero Trust',  status: 'Nominal',   level: 'nominal', sub: 'Access Guard' },
-        rbac:      { name: 'RBAC Matrix', status: 'Compliant', level: 'nominal', sub: '3 Roles Strict' }
-      }
-
   return (
     <div className="space-y-2.5 max-w-7xl mx-auto">
 
       {isSuperAdmin ? (
         <>
-          {/* Row 1: Cryptographic Vault Health (2/3) + Security Calendar (1/3) */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
 
-            {/* Cryptographic Vault Health Card (changes with healthLevel) */}
             <div className={`lg:col-span-2 text-white rounded-xl p-3.5 shadow-xs flex flex-col justify-between relative overflow-hidden transition-all duration-500 ${
               isCritical
                 ? 'bg-gradient-to-br from-[#3b0d0d] via-[#2d0a0a] to-[#1c0505] border-2 border-rose-500/80 shadow-lg shadow-rose-950/40'
@@ -287,9 +264,8 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* 5 Security Pillar Cards (each with its own status) */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-0.5">
-                {Object.values(pillarsList).map((pillar) => {
+                {Object.values(pillars).map((pillar) => {
                   const isPillarCritical = pillar.level === 'critical'
                   const isPillarWarning  = pillar.level === 'warning'
                   return (
@@ -340,14 +316,11 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Security Calendar Card */}
             <SecurityCalendar />
           </div>
 
-          {/* Row 2: 3 Cards (Pending Tasks, Documents Donut, Actor Fleet) */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5">
 
-            {/* Card 1: Pending Security Tasks */}
             <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -390,7 +363,6 @@ export default function DashboardPage() {
               </Link>
             </div>
 
-            {/* Card 2: Document Classifications (Donut Chart) */}
             <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -411,7 +383,6 @@ export default function DashboardPage() {
               </Link>
             </div>
 
-            {/* Card 3: Actor Fleet */}
             <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -453,7 +424,6 @@ export default function DashboardPage() {
 
           </div>
 
-          {/* Row 3: Recent Security Activity (Slim Single Strip) */}
           <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2 shadow-xs flex items-center justify-between gap-4">
             <div className="flex items-center gap-2 flex-shrink-0">
               <Activity className="w-3.5 h-3.5 text-emerald-600" />
@@ -476,7 +446,6 @@ export default function DashboardPage() {
           </div>
         </>
       ) : (
-        /* Non-SuperAdmin View (Employee & HR Manager) */
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between">
             <div className="flex items-center gap-3 mb-3">
@@ -501,7 +470,7 @@ export default function DashboardPage() {
             </div>
             <div>
               <p className="font-bold text-slate-900 text-sm">Create New Document</p>
-              <p className="text-[11px] text-slate-500">Encrypt payload with AES-256-GCM & sign with RSA</p>
+              <p className="text-[11px] text-slate-500">Encrypted with AES-256-GCM, signed with Ed25519</p>
             </div>
           </Link>
         </div>

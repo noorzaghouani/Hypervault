@@ -89,7 +89,6 @@ export default function DocumentViewPage() {
         onCancel={() => setConfirmOpen(false)}
       />
 
-      {/* Actions */}
       <div className="flex items-center justify-between flex-wrap gap-2.5">
         <Link to="/documents" className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-700 hover:text-[#1b3b36] hover:border-[#1b3b36] font-bold transition-colors shadow-xs">
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -128,7 +127,6 @@ export default function DocumentViewPage() {
 
       {doc && (
         <>
-          {/* Document header */}
           <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4 sm:p-6 flex flex-col sm:flex-row items-start justify-between gap-4">
             <div className="flex items-start gap-4 min-w-0">
               <FileIcon type={doc.fileType} className="w-12 h-12" />
@@ -160,11 +158,10 @@ export default function DocumentViewPage() {
             <ClassificationBadge value={doc.classification} />
           </div>
 
-          {/* Integrity */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <CryptoBadge label="AES-256-GCM" valid={doc.aesValid} detail="File decrypted" />
             <CryptoBadge label="HMAC-SHA256" valid={doc.hmacValid} detail="Record and file intact" />
-            <CryptoBadge label="RSA-2048 Signature" valid={doc.signatureValid} detail={`Signed by ${doc.signedBy}`} />
+            <CryptoBadge label="Ed25519 Signature" valid={doc.signatureValid} detail={`Signed by ${doc.signedBy}`} />
           </div>
 
           {!doc.aesValid && (
@@ -174,7 +171,6 @@ export default function DocumentViewPage() {
             <Alert title="Invalid signature">The signature does not match the key of {doc.signedBy || 'its signer'}.</Alert>
           )}
 
-          {/* Content */}
           {doc.aesValid && (
             <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-4">
               {doc.fileType === 'pdf' ? (

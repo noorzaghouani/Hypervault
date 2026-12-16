@@ -5,7 +5,7 @@ import api from '../api/axios'
 import { SHARE_TARGETS } from '../constants/documents'
 import RoleBadge from './ui/RoleBadge'
 
-const SEARCH_FROM = 7   // below that, the whole list is visible at a glance
+const SEARCH_FROM = 7
 
 function Choice({ checked, onChange, title, children }) {
   return (
@@ -19,8 +19,6 @@ function Choice({ checked, onChange, title, children }) {
   )
 }
 
-// Who a document is shared with: a role, then the people of that role, or all of them when asked for.
-// `value` is { role, everyone, people: [user numbers] }. The owner is left out: the document is theirs.
 export default function RecipientPicker({ value, onChange, ownerId }) {
   const [search, setSearch] = useState('')
   const { role, everyone, people } = value

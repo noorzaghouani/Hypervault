@@ -2,8 +2,6 @@ import { KeyRound, LogOut } from 'lucide-react'
 import ChangePasswordForm from '../components/ChangePasswordForm'
 import { useAuth } from '../contexts/AuthContext'
 
-// Shown instead of every page while the user still has the password given to them (first login,
-// or password reset by an admin). The server refuses everything else in the meantime.
 export default function FirstPasswordPage() {
   const { user, setUser, logout } = useAuth()
 
@@ -28,7 +26,7 @@ export default function FirstPasswordPage() {
           onChanged={() => setUser({ ...user, mustChangePassword: false })}
         />
 
-        <button type="button" onClick={logout} className="mx-auto flex items-center gap-2 px-4 py-2 text-sm font-semibold text-slate-500 hover:text-slate-800">
+        <button type="button" onClick={() => logout()} className="mx-auto flex items-center gap-2 px-4 py-2 text-sm font-semibold text-slate-500 hover:text-slate-800">
           <LogOut className="w-4 h-4" />
           Sign out
         </button>

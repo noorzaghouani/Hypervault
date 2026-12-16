@@ -46,7 +46,6 @@ export default function DocumentsPage() {
   const handleSearch = (v) => { setSearch(v); setPage(1) }
   const handleTab    = (t) => { setTab(t); setPage(1) }
 
-  // Tab styling helper with rich, lively colors
   const getTabClass = (tabId) => {
     const isAct = tab === tabId
     if (tabId === 'All') {
@@ -74,12 +73,12 @@ export default function DocumentsPage() {
 
   return (
     <div className="max-w-6xl space-y-4">
-      {/* Header with vibrant CTA */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Document Vault</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             <span className="font-bold text-[#1b3b36]">{docs.length}</span> encrypted documents accessible to you
+            {data?.space && <> · your storage: {formatSize(data.space.used)} of {formatSize(data.space.total)}</>}
           </p>
         </div>
         <Link
@@ -91,7 +90,6 @@ export default function DocumentsPage() {
         </Link>
       </div>
 
-      {/* Search + colorful filter pills */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-3 flex flex-col sm:flex-row gap-3 items-center">
         <div className="relative flex-1 w-full">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -120,7 +118,6 @@ export default function DocumentsPage() {
         </div>
       </div>
 
-      {/* Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
         {isLoading ? (
           <div className="flex items-center justify-center h-40">
@@ -222,7 +219,6 @@ export default function DocumentsPage() {
               </tbody>
             </table>
 
-            {/* Pagination */}
             <div className="flex items-center justify-between flex-wrap gap-3 px-5 py-3 border-t border-slate-200">
               <p className="text-xs text-slate-500">
                 Showing {(page - 1) * PER_PAGE + 1}–{Math.min(page * PER_PAGE, filtered.length)} of {filtered.length}
