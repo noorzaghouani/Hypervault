@@ -53,6 +53,7 @@ const getDashboard = async (req, res) => {
     const inactive = users.filter(user => !user.is_active);
     const locked   = users.filter(user => LoginGuard.isBlocked(user) || (user.locked_until && new Date(user.locked_until) > new Date()));
     const exposed  = users.filter(user => user.is_active && user.passkeys.length === 0);
+    const refused  = await count("SELECT COUNT(*) FROM audit_logs WHERE action = 'UNAUTHORIZED_ACCESS' AND logged_at >= ?", [midnight()]);
     const { failures, trail } = await checkIntegrity();
     const trailAltered = ['changed', 'erased'].includes(trail);
 
@@ -75,6 +76,7 @@ const getDashboard = async (req, res) => {
     if (failures.signature > 0) Object.assign(pillars.signature, { status: 'Invalid',  level: 'critical', sub: plural(failures.signature, 'wrong signature'), failures: failures.signature });
     if (locked.length > 0)        Object.assign(pillars.zeroTrust, { status: 'Lockout Active', level: 'warning', sub: plural(locked.length, 'account') + ' locked' });
     else if (inactive.length > 0) Object.assign(pillars.zeroTrust, { status: 'Review Needed',  level: 'warning', sub: plural(inactive.length, 'disabled account') });
+    if (refused > 0)              Object.assign(pillars.rbac,      { status: `${refused} Blocked`, level: 'warning', sub: 'Refused today' });
 
     const broken = [
         failures.documents > 0 && plural(failures.documents, 'document') + ' altered',
@@ -85,11 +87,12 @@ const getDashboard = async (req, res) => {
     let health = { healthLevel: 'nominal', healthBadge: 'Subsystems Nominal', healthMessage: 'Health score • No tampering detected' };
     if (broken.length > 0)        health = { healthLevel: 'critical', healthBadge: 'CRITICAL: Data Tampering', healthMessage: `Modified outside HyperVault: ${broken.join(', ')}` };
     else if (locked.length > 0)   health = { healthLevel: 'warning', healthBadge: 'WARNING: Account Lockout', healthMessage: `${plural(locked.length, 'account')} stopped after too many wrong passwords` };
+    else if (refused > 0)         health = { healthLevel: 'warning', healthBadge: 'WARNING: Access Intercepted', healthMessage: `${plural(refused, 'forbidden request')} refused today` };
     else if (trail === 'late')    health = { healthLevel: 'warning', healthBadge: 'WARNING: Audit Copy Late', healthMessage: TRAIL_PROBLEMS.late };
 
     const healthScore = Math.max(15, 100
         - (failures.aes > 0 ? 35 : 0) - (altered > 0 ? 30 : 0) - (failures.signature > 0 ? 20 : 0)
-        - 15 * locked.length - Math.min(10, inactive.length * 2) - (trail === 'late' ? 5 : 0));
+        - 15 * locked.length - Math.min(20, refused * 5) - Math.min(10, inactive.length * 2) - (trail === 'late' ? 5 : 0));
 
     const task = (priority, priorityClass, title, subtitle, actionUrl) => ({ priority, priorityClass, title, subtitle, actionUrl });
     const pendingSecurityTasks = [

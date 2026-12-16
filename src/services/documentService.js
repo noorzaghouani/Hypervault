@@ -65,8 +65,7 @@ class DocumentService {
     }
 
     static async verify(rows) {
-        const failures = { documents: 0, aes: 0, hmac: 0, signature: 0 };
-        let left = MAX_FILES_CHECKED;
+        const failures = { documents: 0, aes: 0, hmac: 0, signature: 0 }, mayRead = DocumentService.readLimit();
         for (const row of rows) {
             const metadata = DocumentService.openMetadata(row);
             if (!metadata) {
@@ -74,7 +73,7 @@ class DocumentService {
                 failures.hmac++;
                 continue;
             }
-            const fileOk      = await DocumentService.#isFileIntact(row, metadata, () => left-- > 0);
+            const fileOk      = await DocumentService.isFileIntact(row, metadata, mayRead);
             const signatureOk = DocumentService.isSignatureValid(row, metadata);
             if (!fileOk) failures.aes++;
             if (!signatureOk) failures.signature++;
@@ -83,7 +82,12 @@ class DocumentService {
         return failures;
     }
 
-    static async #isFileIntact(row, metadata, mayRead) {
+    static readLimit() {
+        let left = MAX_FILES_CHECKED;
+        return () => left-- > 0;
+    }
+
+    static async isFileIntact(row, metadata, mayRead = () => true) {
         const stamp = await FileStorage.stamp(row.storage_name).catch(() => null);
         if (!stamp) return false;
         if (checkedFiles.get(row.storage_name) === stamp || !mayRead()) return true;

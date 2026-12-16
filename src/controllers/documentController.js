@@ -39,6 +39,8 @@ const canDelete = (user, doc) => user.role !== 'hr_manager' && canEdit(user, doc
 
 const canClear = (user, doc) => canDelete(user, doc) || isSuperAdmin(user);
 
+const isBroken = async (doc, metadata, mayRead) => !metadata || !await DocumentService.isFileIntact(doc, metadata, mayRead);
+
 const findDocument = async (req) => {
     const doc = UUID.test(req.params.id) ? await DocumentModel.findById(req.params.id) : null;
     if (!doc) throw new Refusal(404, 'Document not found.');
@@ -66,7 +68,11 @@ const openDocument = async (req, res, lastAttempt = false) => {
         await block(req, res, doc, 'record');
         return null;
     }
-    if (!canRead(req.user, doc)) await refuse(req, 'Restricted document');
+    if (!canRead(req.user, doc)) {
+        if (!isSuperAdmin(req.user) || !await isBroken(doc, metadata)) await refuse(req, 'Restricted document');
+        await block(req, res, doc, 'file');
+        return null;
+    }
 
     const file = await DocumentService.openFile(doc, metadata);
     if (!file && !lastAttempt) return openDocument(req, res, true);
@@ -172,12 +178,12 @@ const summaryOf = (user, doc, metadata, people) => ({
 });
 
 const listDocuments = async (req, res) => {
-    const documents = [], people = await UserModel.findPeople();
+    const documents = [], people = await UserModel.findPeople(), mayRead = DocumentService.readLimit();
     for (const doc of await DocumentModel.findCandidates(req.user)) {
         const metadata = DocumentService.openMetadata(doc);
-        if (metadata) {
-            if (canRead(req.user, doc)) documents.push(summaryOf(req.user, doc, metadata, people));
-        } else if (isOwner(req.user, doc) || isSuperAdmin(req.user)) {
+        if (metadata && canRead(req.user, doc)) {
+            documents.push(summaryOf(req.user, doc, metadata, people));
+        } else if (isSuperAdmin(req.user) ? await isBroken(doc, metadata, mayRead) : !metadata && isOwner(req.user, doc)) {
             documents.push({ id: doc.id, tampered: true, created_at: doc.created_at });
         }
     }
@@ -293,12 +299,12 @@ const updateDocument = async (req, res) => {
 };
 
 const deleteDocument = async (req, res) => {
-    const doc    = await findDocument(req);
-    const intact = DocumentService.openMetadata(doc) !== null;
-    if (!(intact ? canDelete : canClear)(req.user, doc)) await refuse(req, 'Unauthorized deletion');
+    const doc      = await findDocument(req);
+    const metadata = DocumentService.openMetadata(doc);
+    if (!canDelete(req.user, doc) && !(isSuperAdmin(req.user) && await isBroken(doc, metadata))) await refuse(req, 'Unauthorized deletion');
 
     await DocumentModel.delete(doc.id);
-    if (intact) await DocumentService.removeFile(doc.storage_name);
+    if (metadata) await DocumentService.removeFile(doc.storage_name);
 
     invalidateIntegrityCache();
     await AuditService.record(req, 'DOCUMENT_DELETED', { docId: doc.id });

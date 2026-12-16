@@ -36,10 +36,7 @@ const checkQuota = async (connection, { id, user_id, file_size }) => {
 class DocumentModel {
     static async findCandidates(user) {
         const [rows] = user.role === 'super_admin'
-            ? await pool.execute(
-                `${SELECT} WHERE d.user_id = ? OR d.classification != 'PRIVATE' ORDER BY d.created_at DESC`,
-                [user.id]
-            )
+            ? await pool.execute(`${SELECT} ORDER BY d.created_at DESC`)
             : await pool.execute(
                 `${SELECT}
                  WHERE d.user_id = ?
