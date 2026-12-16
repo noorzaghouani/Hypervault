@@ -1,55 +1,29 @@
 'use strict';
-const crypto = require('crypto');
+const crypto        = require('crypto');
+const { COOKIE_OPTIONS, CSRF_COOKIE, PENDING_COOKIE, SESSION_COOKIE } = require('../config/cookies');
+const AuditService  = require('../services/auditService');
+const CryptoService = require('../services/cryptoService');
 
-/**
- * Enterprise CSRF Protection Middleware
- * Employs Double-Submit Cookie pattern with Cryptographically Secure timingSafeEqual comparison.
- * Supports JSON REST API and React client headers.
- */
-function csrfProtection(req, res, next) {
-    let token = req.cookies?._csrf;
+const visitorOf = ({ cookies }) => cookies[SESSION_COOKIE] ?? cookies[PENDING_COOKIE] ?? cookies[CSRF_COOKIE];
+const messageOf = (visitor) => `csrf:${visitor}`;
 
-    if (!token || typeof token !== 'string' || token.length !== 64) {
-        token = crypto.randomBytes(32).toString('hex');
-        res.cookie('_csrf', token, {
-            httpOnly: true,
-            sameSite: 'strict',
-            secure  : true   // server always runs HTTPS
-        });
+const giveToken = (req, res) => {
+    let visitor = visitorOf(req);
+    if (!visitor) {
+        visitor = crypto.randomBytes(32).toString('hex');
+        res.cookie(CSRF_COOKIE, visitor, COOKIE_OPTIONS);
     }
+    res.json({ csrfToken: CryptoService.generateHMAC(messageOf(visitor)) });
+};
 
-    res.locals.csrfToken = token;
+const csrfProtection = async (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
 
-    // For safe idempotent HTTP methods, proceed
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-        return next();
-    }
+    const visitor = visitorOf(req);
+    if (visitor && CryptoService.verifyHMAC(messageOf(visitor), req.headers['x-csrf-token'])) return next();
 
-    // Verify token on state-changing requests
-    const submittedToken = req.body?._csrf || req.headers?.['x-csrf-token'] || req.headers?.['csrf-token'];
+    await AuditService.recordOnce(req, 'CSRF_REFUSED', { endpoint: req.originalUrl });
+    res.status(403).json({ error: 'This page is out of date. Reload it and try again.', code: 'CSRF' });
+};
 
-    if (!submittedToken || typeof submittedToken !== 'string') {
-        return res.status(403).json({
-            error: 'Access Forbidden: Missing CSRF security token. Please refresh the page.'
-        });
-    }
-
-    try {
-        const bufSubmitted = Buffer.from(submittedToken);
-        const bufExpected  = Buffer.from(token);
-
-        if (bufSubmitted.length !== bufExpected.length || !crypto.timingSafeEqual(bufSubmitted, bufExpected)) {
-            return res.status(403).json({
-                error: 'Access Forbidden: Invalid CSRF security token.'
-            });
-        }
-    } catch {
-        return res.status(403).json({
-            error: 'Access Forbidden: Invalid CSRF security token.'
-        });
-    }
-
-    next();
-}
-
-module.exports = csrfProtection;
+module.exports = { csrfProtection, giveToken };

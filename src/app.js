@@ -1,5 +1,4 @@
 'use strict';
-// The Express application, without starting it: src/server.js serves it over HTTPS, the tests use it directly.
 const express      = require('express');
 const path         = require('path');
 const helmet       = require('helmet');
@@ -8,58 +7,55 @@ const cors         = require('cors');
 const pool         = require('./config/db');
 const { ALLOWED_ORIGINS, APP_HOST, APP_URL } = require('./config/origins');
 const { requireAuth }      = require('./middlewares/authMiddleware');
-const csrfProtection       = require('./middlewares/csrfMiddleware');
+const { csrfProtection, giveToken } = require('./middlewares/csrfMiddleware');
+const { apiLimiter }       = require('./middlewares/rateLimiters');
 const dashboardController  = require('./controllers/dashboardController');
+const AuditService         = require('./services/auditService');
+const { reportError }      = require('./services/logFiles');
+const Refusal              = require('./services/refusal');
 
 const app = express();
 
-// ── CORS (HTTPS origins only) ─────────────────────────────────────────────────
 app.use(cors({
     origin: ALLOWED_ORIGINS,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'CSRF-Token', 'x-csrf-token']
+    allowedHeaders: ['Content-Type', 'X-CSRF-Token']
 }));
 
-// ── Security headers ──────────────────────────────────────────────────────────
-// Everything comes from HyperVault itself: no inline code, no external script, style, font or frame
 app.use(helmet({
     contentSecurityPolicy: {
         useDefaults: false,
         directives : {
             defaultSrc    : ["'self'"],
             objectSrc     : ["'none'"],
-            baseUri       : ["'self'"],
+            baseUri       : ["'none'"],
             formAction    : ["'self'"],
-            frameAncestors: ["'self'"]   // the PDF viewer is a frame of the application
+            frameAncestors: ["'self'"]
         }
     },
     crossOriginEmbedderPolicy: false
 }));
 
-// Decrypted data must not stay in the browser cache
+app.use((req, res, next) => { res.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(), payment=(), usb=()'); next(); });
+
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-// ── Parsing ───────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
-app.use((req, res, next) => { req.body ??= {}; next(); });   // Express 5 leaves it undefined without a body
+app.use((req, res, next) => { req.body ??= {}; next(); });
 app.use(cookieParser());
+app.use('/api', apiLimiter);
 app.use(csrfProtection);
 
-// ── CSRF Token endpoint (React fetches this on boot) ─────────────────────────
-app.get('/api/csrf-token', (req, res) => {
-    res.json({ csrfToken: res.locals.csrfToken });
-});
+app.get('/api/csrf-token', giveToken);
 
-// ── API Routes ────────────────────────────────────────────────────────────────
 app.use('/api/auth',      require('./routes/authRoutes'));
 app.use('/api/documents', require('./routes/documentRoutes'));
 app.use('/api/admin',     require('./routes/adminRoutes'));
 app.use('/api/audit',     require('./routes/auditRoutes'));
 app.get('/api/dashboard', requireAuth, dashboardController.getDashboard);
 
-// ── Health check (public: says nothing about the accounts) ────────────────────
 app.get('/api/health', async (req, res) => {
     try {
         await pool.query('SELECT 1');
@@ -71,14 +67,11 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
-// ── One address ───────────────────────────────────────────────────────────────
-// From any other one (localhost, 127.0.0.1…), the phone would say that it has no passkey
 app.use((req, res, next) => {
     if (req.hostname === APP_HOST) return next();
     res.redirect(APP_URL + req.originalUrl);
 });
 
-// ── Serve React build (production) ────────────────────────────────────────────
 const frontendDist = path.join(__dirname, '..', 'frontend', 'dist');
 app.use(express.static(frontendDist));
 
@@ -90,13 +83,17 @@ app.get('/{*splat}', (req, res) => {
     });
 });
 
-// ── Global Error Handler ──────────────────────────────────────────────────────
-app.use((err, req, res, next) => {
-    // Requests that cannot be read (invalid JSON, body too large…) are client errors, not failures
-    if (err.status === 413) return res.status(413).json({ error: 'The request is too large.' });
-    if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: 'Invalid request.' });
+app.use(async (err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof Refusal) return res.status(err.status).json({ error: err.message });
 
-    console.error('Unhandled error:', err.message);
+    if (err.status >= 400 && err.status < 500) {
+        await AuditService.recordOnce(req, 'INVALID_REQUEST', { reason: err.type || 'unreadable' }).catch(() => {});
+        return res.status(err.status).json({ error: err.status === 413 ? 'The request is too large.' : 'Invalid request.' });
+    }
+
+    await reportError(`${req.method} ${req.path}`, err);
+    if (err.fatal) return res.status(503).json({ error: 'The service is temporarily unavailable. Please try again in a moment.' });
     res.status(500).json({ error: 'An unexpected error occurred.' });
 });
 
