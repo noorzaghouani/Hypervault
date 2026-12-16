@@ -1,237 +1,120 @@
 'use strict';
 const pool            = require('../config/db');
 const DocumentModel   = require('../models/documentModel');
-const WebAuthnModel   = require('../models/webAuthnModel');
+const UserModel       = require('../models/userModel');
+const AccountService  = require('../services/accountService');
+const Antivirus       = require('../services/antivirus');
 const AuditService    = require('../services/auditService');
 const DocumentService = require('../services/documentService');
+const LoginGuard      = require('../services/loginGuard');
 const RecoveryCodeService = require('../services/recoveryCodeService');
 
-// Result of the live document checks, kept 30 seconds to reduce CPU load under frequent polling
-let cryptoAuditCache = {
-    timestamp: 0,
-    failures: { documents: 0, aes: 0, hmac: 0, rsa: 0 }
+const TRAIL_PROBLEMS = {
+    changed: 'Entries were changed, added or removed',
+    erased : 'Entries were erased: the copy outside the database still has them',
+    late   : 'The copy outside the database is not up to date'
 };
 
-const invalidateCryptoAuditCache = () => {
-    cryptoAuditCache.timestamp = 0;
-};
+let integrityCache = { timestamp: 0 };
 
-// ── GET /api/dashboard ────────────────────────────────────────────────────────
-const getDashboard = async (req, res) => {
-    try {
-        const isSuperAdmin = req.user.role === 'super_admin';
-        const [usersRow]   = await pool.query('SELECT COUNT(*) AS c FROM users');
+const invalidateIntegrityCache = () => { integrityCache.timestamp = 0; };
 
-        let totalDocs = 0, totalEvents = 0, recentLogs = [];
-        let classCounts = { PRIVATE: 0, 'SHARED WITH': 0, PUBLIC: 0 };
-        let pendingSecurityTasks = [], actorFleet = [];
-        let healthScore = 100;
-        let healthLevel = 'nominal';
-        let healthBadge = 'Subsystems Nominal';
-        let healthMessage = 'Health score • Zero vulnerabilities detected';
-        let pillars = {
-            aes:       { name: 'AES-256-GCM', status: 'Active',    level: 'nominal', sub: 'Payload Vault' },
-            hmac:      { name: 'HMAC-SHA256', status: 'Verified',  level: 'nominal', sub: 'Anti-Tamper' },
-            rsa:       { name: 'RSA-2048',    status: 'Enforced',  level: 'nominal', sub: 'Signatures' },
-            zeroTrust: { name: 'Zero Trust',  status: 'Nominal',   level: 'nominal', sub: 'Access Guard' },
-            rbac:      { name: 'RBAC Matrix', status: 'Compliant', level: 'nominal', sub: '3 Roles Strict' }
+const checkIntegrity = async () => {
+    if (Date.now() - integrityCache.timestamp >= 30000) {
+        integrityCache = {
+            timestamp: Date.now(),
+            failures : await DocumentService.verify(await DocumentModel.findAll()),
+            trail    : await AuditService.verify()
         };
-
-        if (isSuperAdmin) {
-            const [docsRow]   = await pool.query('SELECT COUNT(*) AS c FROM documents');
-            const [eventsRow] = await pool.query('SELECT COUNT(*) AS c FROM audit_logs WHERE timestamp >= CURDATE()');
-            totalDocs   = docsRow[0].c;
-            totalEvents = eventsRow[0].c;
-            recentLogs  = await AuditService.getRecent(25);
-
-            const [classRows] = await pool.query('SELECT classification, COUNT(*) AS count FROM documents GROUP BY classification');
-            for (const r of classRows) {
-                if (r.classification) classCounts[r.classification] = r.count;
-            }
-
-            const [usersList] = await pool.query(
-                'SELECT id, username, email, role, is_active, locked_until, last_login FROM users ORDER BY id ASC'
-            );
-            actorFleet = usersList;
-
-            const locked   = usersList.filter(u => u.locked_until && new Date(u.locked_until) > new Date());
-            const inactive = usersList.filter(u => !u.is_active);
-
-            // ── 1. Live cryptographic audit (cached for 30 s to spare the CPU) ─────────
-            if (Date.now() - cryptoAuditCache.timestamp >= 30000) {
-                const failures = await DocumentService.verify(await DocumentModel.findAll());
-                cryptoAuditCache = { timestamp: Date.now(), failures };
-            }
-            const { documents: tamperedDocs, aes: aesFailures, hmac: hmacFailures, rsa: rsaFailures } = cryptoAuditCache.failures;
-
-            // ── 2. Access violations (RBAC / IDOR attempts blocked today) ──────────────
-            const [rbacRow] = await pool.query(
-                "SELECT COUNT(*) AS c FROM audit_logs WHERE action = 'UNAUTHORIZED_ACCESS' AND timestamp >= CURDATE()"
-            );
-            const rbacViolations = rbacRow[0].c;
-
-            // ── 3. Live status of the 5 pillars ────────────────────────────────────────
-            // AES pillar
-            if (aesFailures > 0) {
-                pillars.aes = {
-                    name: 'AES-256-GCM',
-                    status: 'Tampered',
-                    level: 'critical',
-                    sub: `${aesFailures} Decryption Error(s)`,
-                    failures: aesFailures
-                };
-            }
-
-            // HMAC pillar
-            if (hmacFailures > 0) {
-                pillars.hmac = {
-                    name: 'HMAC-SHA256',
-                    status: 'Tampered',
-                    level: 'critical',
-                    sub: `${hmacFailures} Integrity Violation(s)`,
-                    failures: hmacFailures
-                };
-            }
-
-            // RSA pillar
-            if (rsaFailures > 0) {
-                pillars.rsa = {
-                    name: 'RSA-2048',
-                    status: 'Invalid',
-                    level: 'critical',
-                    sub: `${rsaFailures} Signature Mismatch`,
-                    failures: rsaFailures
-                };
-            }
-
-            // Zero Trust pillar (locked accounts)
-            if (locked.length > 0) {
-                pillars.zeroTrust = {
-                    name: 'Zero Trust',
-                    status: 'Lockout Active',
-                    level: 'warning',
-                    sub: `${locked.length} Account(s) Locked`,
-                    lockedCount: locked.length
-                };
-            } else if (inactive.length > 0) {
-                pillars.zeroTrust = {
-                    name: 'Zero Trust',
-                    status: 'Review Needed',
-                    level: 'warning',
-                    sub: `${inactive.length} Inactive Account(s)`,
-                    lockedCount: 0
-                };
-            }
-
-            // RBAC pillar (permission violations)
-            if (rbacViolations > 0) {
-                pillars.rbac = {
-                    name: 'RBAC Matrix',
-                    status: `${rbacViolations} Blocked`,
-                    level: 'warning',
-                    sub: 'Unauthorized Access',
-                    violations: rbacViolations
-                };
-            }
-
-            // ── 4. Health score and overall level ──────────────────────────────────────
-            let calculatedScore = 100;
-            if (aesFailures > 0)  calculatedScore -= 35;
-            if (hmacFailures > 0) calculatedScore -= 30;
-            if (rsaFailures > 0)  calculatedScore -= 20;
-            if (locked.length > 0) calculatedScore -= (15 * locked.length);
-            if (rbacViolations > 0) calculatedScore -= Math.min(20, rbacViolations * 5);
-            if (inactive.length > 0) calculatedScore -= Math.min(10, inactive.length * 2);
-
-            calculatedScore = Math.max(15, Math.min(100, calculatedScore));
-            healthScore = calculatedScore;
-
-            if (tamperedDocs > 0) {
-                healthLevel   = 'critical';
-                healthBadge   = 'CRITICAL: Data Tampering';
-                healthMessage = `Cryptographic violation detected: ${tamperedDocs} document(s) altered!`;
-            } else if (locked.length > 0) {
-                healthLevel   = 'warning';
-                healthBadge   = 'WARNING: Account Lockout';
-                healthMessage = `${locked.length} account(s) locked out after consecutive failed attempts`;
-            } else if (rbacViolations > 0) {
-                healthLevel   = 'warning';
-                healthBadge   = 'WARNING: Access Intercepted';
-                healthMessage = `${rbacViolations} unauthorized access attempt(s) blocked by RBAC today`;
-            } else if (calculatedScore < 95) {
-                healthLevel   = 'warning';
-                healthBadge   = 'Subsystems Degraded';
-                healthMessage = 'Security posture degraded • Maintenance advised';
-            }
-
-            // Pending security tasks
-            if (tamperedDocs > 0) {
-                pendingSecurityTasks.push({
-                    title: 'Document Tampering Detected',
-                    subtitle: `${tamperedDocs} document(s) modified outside HyperVault`,
-                    priority: 'CRITICAL',
-                    priorityClass: 'rose',
-                    actionUrl: '/documents'
-                });
-            }
-            if (await WebAuthnModel.hasCredentials(req.user.id) && await RecoveryCodeService.countLeft(req.user.id) === 0) {
-                pendingSecurityTasks.push({
-                    title: 'No Recovery Codes',
-                    subtitle: 'Losing your phone would lock you out',
-                    priority: 'HIGH PRIORITY',
-                    priorityClass: 'amber',
-                    actionUrl: '/security'
-                });
-            }
-            if (locked.length > 0) {
-                pendingSecurityTasks.push({
-                    title: 'Account Lockout Detected',
-                    subtitle: `${locked.length} account(s) currently locked`,
-                    priority: 'HIGH PRIORITY',
-                    priorityClass: 'amber',
-                    actionUrl: '/admin/users'
-                });
-            }
-            if (inactive.length > 0) {
-                pendingSecurityTasks.push({
-                    title: 'Inactive Accounts',
-                    subtitle: `${inactive.length} account(s) disabled`,
-                    priority: 'RECOMMENDED',
-                    priorityClass: 'indigo',
-                    actionUrl: '/admin/users'
-                });
-            }
-            pendingSecurityTasks.push({
-                title: 'Review Actor Privileges (RBAC)',
-                subtitle: 'Quarterly review of role matrix compliance',
-                priority: 'RECOMMENDED',
-                priorityClass: 'teal',
-                actionUrl: '/admin/users'
-            });
-
-        } else {
-            const [myDocs] = await pool.query('SELECT COUNT(*) AS c FROM documents WHERE user_id = ?', [req.user.id]);
-            totalDocs = myDocs[0].c;
-        }
-
-        res.json({
-            user: req.user,
-            stats: { totalUsers: usersRow[0].c, totalDocuments: totalDocs, totalEvents },
-            recentLogs: recentLogs.map(l => ({ ...l, details: AuditService.formatLogDetails(l) })),
-            isSuperAdmin,
-            classCounts,
-            actorFleet,
-            pendingSecurityTasks,
-            healthScore,
-            healthLevel,
-            healthBadge,
-            healthMessage,
-            pillars
-        });
-    } catch (err) {
-        console.error('Dashboard error:', err.message);
-        res.status(500).json({ error: 'Internal server error' });
     }
+    return integrityCache;
 };
 
-module.exports = { getDashboard, invalidateCryptoAuditCache };
+const midnight = () => {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    return date.toISOString();
+};
+
+const count = async (query, values) => Object.values((await pool.query(query, values))[0][0])[0];
+
+const plural = (number, word) => `${number} ${word}${number > 1 ? 's' : ''}`;
+
+const getDashboard = async (req, res) => {
+    if (req.user.role !== 'super_admin') {
+        return res.json({
+            isSuperAdmin: false,
+            stats       : { totalDocuments: await count('SELECT COUNT(*) FROM documents WHERE user_id = ?', [req.user.id]) }
+        });
+    }
+
+    const users    = await UserModel.findAll();
+    const tampered = users.filter(user => !AccountService.isIntact(user));
+    const inactive = users.filter(user => !user.is_active);
+    const locked   = users.filter(user => LoginGuard.isBlocked(user) || (user.locked_until && new Date(user.locked_until) > new Date()));
+    const exposed  = users.filter(user => user.is_active && user.passkeys.length === 0);
+    const { failures, trail } = await checkIntegrity();
+    const trailAltered = ['changed', 'erased'].includes(trail);
+
+    const classCounts = { PRIVATE: 0, 'SHARED WITH': 0, PUBLIC: 0 };
+    for (const row of (await pool.query('SELECT classification, COUNT(*) AS total FROM documents GROUP BY classification'))[0]) {
+        classCounts[row.classification] = row.total;
+    }
+
+    const altered = failures.hmac + tampered.length + (trailAltered ? 1 : 0);
+    const pillar  = (name, status, sub) => ({ name, status, level: 'nominal', sub });
+    const pillars = {
+        aes      : pillar('AES-256-GCM', 'Active',    'Encrypted files'),
+        hmac     : pillar('HMAC-SHA256', 'Verified',  'Documents, accounts, trail'),
+        signature: pillar('Ed25519',     'Enforced',  'Signatures'),
+        zeroTrust: pillar('Zero Trust',  'Nominal',   'Access Guard'),
+        rbac     : pillar('RBAC Matrix', 'Compliant', '3 Roles Strict')
+    };
+    if (failures.aes > 0)       Object.assign(pillars.aes,       { status: 'Tampered', level: 'critical', sub: plural(failures.aes, 'unreadable file'), failures: failures.aes });
+    if (altered > 0)            Object.assign(pillars.hmac,      { status: 'Tampered', level: 'critical', sub: plural(altered, 'broken seal'), failures: altered });
+    if (failures.signature > 0) Object.assign(pillars.signature, { status: 'Invalid',  level: 'critical', sub: plural(failures.signature, 'wrong signature'), failures: failures.signature });
+    if (locked.length > 0)        Object.assign(pillars.zeroTrust, { status: 'Lockout Active', level: 'warning', sub: plural(locked.length, 'account') + ' locked' });
+    else if (inactive.length > 0) Object.assign(pillars.zeroTrust, { status: 'Review Needed',  level: 'warning', sub: plural(inactive.length, 'disabled account') });
+
+    const broken = [
+        failures.documents > 0 && plural(failures.documents, 'document') + ' altered',
+        tampered.length > 0    && plural(tampered.length, 'account') + ' altered',
+        trailAltered           && 'audit trail altered'
+    ].filter(Boolean);
+
+    let health = { healthLevel: 'nominal', healthBadge: 'Subsystems Nominal', healthMessage: 'Health score • No tampering detected' };
+    if (broken.length > 0)        health = { healthLevel: 'critical', healthBadge: 'CRITICAL: Data Tampering', healthMessage: `Modified outside HyperVault: ${broken.join(', ')}` };
+    else if (locked.length > 0)   health = { healthLevel: 'warning', healthBadge: 'WARNING: Account Lockout', healthMessage: `${plural(locked.length, 'account')} stopped after too many wrong passwords` };
+    else if (trail === 'late')    health = { healthLevel: 'warning', healthBadge: 'WARNING: Audit Copy Late', healthMessage: TRAIL_PROBLEMS.late };
+
+    const healthScore = Math.max(15, 100
+        - (failures.aes > 0 ? 35 : 0) - (altered > 0 ? 30 : 0) - (failures.signature > 0 ? 20 : 0)
+        - 15 * locked.length - Math.min(10, inactive.length * 2) - (trail === 'late' ? 5 : 0));
+
+    const task = (priority, priorityClass, title, subtitle, actionUrl) => ({ priority, priorityClass, title, subtitle, actionUrl });
+    const pendingSecurityTasks = [
+        failures.documents > 0 && task('CRITICAL', 'rose', 'Document Tampering Detected', `${plural(failures.documents, 'document')} modified outside HyperVault`, '/documents'),
+        tampered.length > 0    && task('CRITICAL', 'rose', 'Account Tampering Detected', `Blocked: ${tampered.map(({ username }) => username).join(', ')}`, '/admin/users'),
+        trail                  && task(trailAltered ? 'CRITICAL' : 'HIGH PRIORITY', trailAltered ? 'rose' : 'amber', trailAltered ? 'Audit Trail Altered' : 'Audit Copy Late', TRAIL_PROBLEMS[trail], '/audit/logs'),
+        req.user.passkeys.length > 0 && await RecoveryCodeService.countLeft(req.user.id) === 0
+                               && task('HIGH PRIORITY', 'amber', 'No Recovery Codes', 'Losing your phone would lock you out', '/security'),
+        locked.length > 0      && task('HIGH PRIORITY', 'amber', 'Account Lockout Detected', `${plural(locked.length, 'account')} currently locked`, '/admin/users'),
+        exposed.length > 0     && task('RECOMMENDED', 'indigo', 'Accounts Without a Passkey', `${plural(exposed.length, 'user')} protected by a password only`, '/admin/users'),
+        !Antivirus.isConfigured() && task('RECOMMENDED', 'indigo', 'No Antivirus Connected', 'Files are inspected, not scanned', '/documents'),
+        inactive.length > 0    && task('RECOMMENDED', 'indigo', 'Inactive Accounts', `${plural(inactive.length, 'account')} disabled`, '/admin/users'),
+    ].filter(Boolean);
+
+    res.json({
+        isSuperAdmin: true,
+        stats       : {
+            totalUsers    : users.length,
+            totalDocuments: await count('SELECT COUNT(*) FROM documents'),
+            totalEvents   : await count('SELECT COUNT(*) FROM audit_logs WHERE logged_at >= ?', [midnight()])
+        },
+        recentLogs  : (await AuditService.getRecent(5)).map(log => ({ ...log, details: AuditService.formatLogDetails(log) })),
+        actorFleet  : users.map(({ id, username, email, role, is_active }) => ({ id, username, email, role, is_active: Boolean(is_active) })),
+        classCounts, pendingSecurityTasks, healthScore, ...health, pillars
+    });
+};
+
+module.exports = { getDashboard, invalidateIntegrityCache };

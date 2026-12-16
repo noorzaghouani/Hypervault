@@ -1,9 +1,9 @@
 'use strict';
 const pool        = require('../config/db');
+const { USER_QUOTA_MB } = require('../config/security');
+const Refusal     = require('../services/refusal');
 const transaction = require('./transaction');
 
-// LEFT JOIN: a document whose owner or signer was altered must still show up in the checks.
-// recipients: the people named, always in the same order because the seal covers them ("2,5").
 const SELECT = `
     SELECT d.*, owner.username, signer.username AS signer_username, signer.public_key AS signer_public_key,
         (SELECT GROUP_CONCAT(r.user_id ORDER BY r.user_id) FROM document_recipients r WHERE r.document_id = d.id) AS recipients
@@ -25,11 +25,15 @@ const saveRecipients = async (connection, { id, recipients }) => {
     }
 };
 
+const checkQuota = async (connection, { id, user_id, file_size }) => {
+    await connection.execute('SELECT id FROM users WHERE id = ? FOR UPDATE', [user_id]);
+    const used = await DocumentModel.spaceUsedBy(user_id, id, connection);
+    if (used + file_size > USER_QUOTA_MB * 1024 * 1024) {
+        throw new Refusal(413, `The storage space of the owner is full (${USER_QUOTA_MB} MB). Delete documents that are no longer needed.`);
+    }
+};
+
 class DocumentModel {
-
-    // ── Find ──────────────────────────────────────────────────────────────────
-
-    // Documents that may concern the user. The access rules of documentController have the last word.
     static async findCandidates(user) {
         const [rows] = user.role === 'super_admin'
             ? await pool.execute(
@@ -52,16 +56,20 @@ class DocumentModel {
         return rows[0] ? toDocument(rows[0]) : null;
     }
 
-    static async findAll() {
-        const [rows] = await pool.execute(`${SELECT} ORDER BY d.updated_at DESC`);
+    static async findAll(connection = pool) {
+        const [rows] = await connection.execute(`${SELECT} ORDER BY d.updated_at DESC`);
         return rows.map(toDocument);
     }
 
-    // ── Create ────────────────────────────────────────────────────────────────
+    static async spaceUsedBy(userId, except = '', connection = pool) {
+        const [[{ used }]] = await connection.execute('SELECT COALESCE(SUM(file_size), 0) AS used FROM documents WHERE user_id = ? AND id != ?', [userId, except]);
+        return Number(used);
+    }
 
     static async create(doc) {
         const fields = ['id', 'user_id', ...SEALED_FIELDS];
         await transaction(async (connection) => {
+            await checkQuota(connection, doc);
             await connection.execute(
                 `INSERT INTO documents (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`,
                 fields.map(field => doc[field])
@@ -70,12 +78,9 @@ class DocumentModel {
         });
     }
 
-    // ── Update ────────────────────────────────────────────────────────────────
-
-    // Saves only if nobody changed the document since it was read (same HMAC).
-    // Returns false otherwise.
-    static async update(doc, previousHmac) {
+    static async update(doc, previousHmac, { newFile }) {
         return transaction(async (connection) => {
+            if (newFile) await checkQuota(connection, doc);
             const [result] = await connection.execute(
                 `UPDATE documents SET ${SEALED_FIELDS.map(field => `${field} = ?`).join(', ')} WHERE id = ? AND hmac = ?`,
                 [...SEALED_FIELDS.map(field => doc[field]), doc.id, previousHmac]
@@ -85,8 +90,6 @@ class DocumentModel {
             return true;
         });
     }
-
-    // ── Delete ────────────────────────────────────────────────────────────────
 
     static async delete(id) {
         await pool.execute('DELETE FROM documents WHERE id = ?', [id]);

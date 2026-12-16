@@ -1,66 +1,35 @@
 'use strict';
 const AuditService = require('../services/auditService');
 
-// ── GET /api/audit/logs ───────────────────────────────────────────────────────
 const listLogs = async (req, res) => {
-    try {
-        const page  = Math.max(1, parseInt(req.query.page, 10) || 1);
-        const limit = 10;
-        const pagination = await AuditService.getPaginated(page, limit);
-        const stats      = await AuditService.getStats();
-
-        res.json({
-            logs: pagination.logs.map(l => ({ ...l, detailsFormatted: AuditService.formatLogDetails(l) })),
-            pagination: {
-                page      : pagination.page,
-                totalPages: pagination.totalPages,
-                total     : pagination.total,
-                limit     : pagination.limit
-            },
-            stats
-        });
-    } catch {
-        res.status(500).json({ error: 'Failed to retrieve audit logs.' });
-    }
+    const { logs, ...pagination } = await AuditService.getPaginated(Math.max(1, parseInt(req.query.page, 10) || 1), 10);
+    res.json({
+        logs : logs.map(({ details, ...log }) => ({ ...log, detailsFormatted: AuditService.formatLogDetails({ ...log, details }) })),
+        pagination,
+        stats: await AuditService.getStats()
+    });
 };
 
-// ── GET /api/audit/export ─────────────────────────────────────────────────────
+const COLUMNS = ['Log_ID', 'Timestamp_UTC', 'Action', 'Username', 'Role', 'Status', 'IP_Address', 'User_Agent', 'Details'];
+
+const cell = (value) => {
+    const text = String(value ?? '');
+    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
+};
+
 const exportLogs = async (req, res) => {
-    try {
-        const logs = await AuditService.getAllForExport();
+    const logs = await AuditService.getAllForExport();
+    const rows = logs.map(log => [
+        log.id, log.timestamp, log.action, log.username || 'Anonymous', log.role,
+        log.success ? 'SUCCESS' : 'FAILURE/BLOCKED', log.ip_address, log.user_agent, log.details
+    ]);
+    await AuditService.record(req, 'AUDIT_EXPORTED', { format: 'CSV', recordCount: logs.length });
 
-        let csv = 'Log_ID,Timestamp_UTC,Action,Username,Role,Status,IP_Address,User_Agent,Details\n';
-
-        // Sanitize CSV cells to prevent formula injection (=, +, -, @ prefixes exploited by Excel/LibreOffice)
-        const csvSafe = (val) => {
-            if (typeof val !== 'string') return val;
-            return /^[=+\-@]/.test(val) ? "'" + val : val;
-        };
-
-        for (const l of logs) {
-            const row = [
-                l.id,
-                `"${new Date(l.timestamp).toISOString()}"`,
-                `"${csvSafe(l.action || '')}"`,
-                `"${csvSafe(l.username || 'Anonymous')}"`,
-                `"${csvSafe(l.role || '')}"`,
-                l.success ? 'SUCCESS' : 'FAILURE/BLOCKED',
-                `"${csvSafe(l.ip_address || '')}"`,
-                `"${csvSafe((l.user_agent || '').replace(/"/g, '""'))}"`,
-                `"${csvSafe((l.details || '').replace(/"/g, '""'))}"`
-            ];
-            csv += row.join(',') + '\n';
-        }
-
-        await AuditService.log({ action: 'AUDIT_EXPORTED', userId: req.user.id, details: { format: 'CSV', recordCount: logs.length }, ip: req.ip, userAgent: req.headers['user-agent'], success: true });
-
-        const filename = `hypervault_audit_${new Date().toISOString().split('T')[0]}.csv`;
-        res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-        res.status(200).send(csv);
-    } catch {
-        res.status(500).json({ error: 'Audit export failed.' });
-    }
+    res.set({
+        'Content-Type'       : 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="hypervault_audit_${new Date().toISOString().slice(0, 10)}.csv"`
+    });
+    res.send([COLUMNS.join(','), ...rows.map(row => row.map(cell).join(','))].join('\n') + '\n');
 };
 
 module.exports = { listLogs, exportLogs };

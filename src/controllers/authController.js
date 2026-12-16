@@ -1,150 +1,92 @@
 'use strict';
-const jwt               = require('jsonwebtoken');
-const UserModel         = require('../models/userModel');
-const SessionModel      = require('../models/sessionModel');
-const AuditService      = require('../services/auditService');
-const CryptoService     = require('../services/cryptoService');
-const SessionService    = require('../services/sessionService');
-const ValidationService = require('../services/validationService');
-const WebAuthnModel     = require('../models/webAuthnModel');
+const { COOKIE_OPTIONS, PENDING_COOKIE, SESSION_COOKIE } = require('../config/cookies');
+const { MAX_ACCOUNT_FAILURES, PENDING_LOGIN_MS } = require('../config/security');
+const { refuseTampered } = require('../middlewares/authMiddleware');
+const SessionModel       = require('../models/sessionModel');
+const UserModel          = require('../models/userModel');
+const AccountService     = require('../services/accountService');
+const AuditService       = require('../services/auditService');
+const CryptoService      = require('../services/cryptoService');
+const LoginGuard         = require('../services/loginGuard');
+const SessionService     = require('../services/sessionService');
+const TokenService       = require('../services/tokenService');
+const ValidationService  = require('../services/validationService');
 
-const LOCKOUT_THRESHOLD = 5;
+const DUMMY_HASH = '$argon2id$v=19$m=65536,p=4,t=3$C6KJicthLjMrTP893Q3nlQ$qTIS4d0vfhOhvp30z+hHLOFywyfOwlEWGpKLohJxrys';
 
-// Dummy Argon2id hash used to normalize response time when user doesn't exist
-// (prevents timing-based account enumeration)
-const DUMMY_HASH = '$argon2id$v=19$m=65536,t=3,p=4$dummysaltdummysalt$dummyhash00000000000000000000000000000000000000000000';
-
-const getIp = (req) => req.ip || req.connection?.remoteAddress || 'unknown';
-const getUA = (req) => req.headers['user-agent'] || 'unknown';
-
-// ── POST /api/auth/login ──────────────────────────────────────────────────────
 const login = async (req, res) => {
-    const ip         = getIp(req);
-    const ua         = getUA(req);
-    const identifier = ValidationService.sanitize(req.body.email || req.body.username || req.body.identifier || '');
-    const pwd        = req.body.password || '';
-
-    if (!identifier || !pwd) {
+    const identifier = ValidationService.sanitize(req.body.email || req.body.username || req.body.identifier);
+    const password   = req.body.password;
+    if (!identifier || !password) {
         return res.status(400).json({ error: 'Please enter your corporate email or username and password.' });
     }
 
     const user = await UserModel.findByIdentifier(identifier);
+    const name = user?.username ?? AuditService.unknownName(identifier);
 
-    if (!user || !user.is_active) {
-        // Run dummy verify to match timing of a real Argon2id check (anti-enumeration)
-        await CryptoService.verifyPassword(pwd, DUMMY_HASH).catch(() => {});
-        await AuditService.log({ action: 'LOGIN_FAILED', ip, userAgent: ua, details: { identifier: identifier.slice(0, 100) }, success: false });
-        return res.status(401).json({ error: 'Invalid credentials.' });
+    if (!LoginGuard.take(identifier, req.ip)) {
+        await AuditService.recordOnce(req, 'LOGIN_BLOCKED', { identifier: name });
+        return res.status(429).json({ error: 'Too many wrong passwords for this name. Wait 15 minutes, then try again.' });
     }
+    if (user && !AccountService.isIntact(user)) return refuseTampered(req, res, user);
 
-    if (user.locked_until && new Date(user.locked_until) > new Date()) {
-        const mins = Math.ceil((new Date(user.locked_until) - new Date()) / 60000);
-        await AuditService.log({ action: 'ACCOUNT_LOCKED_ATTEMPT', userId: user.id, ip, userAgent: ua, success: false });
-        return res.status(423).json({ error: `Account locked. Try again in ${mins} minute(s).` });
-    }
-
-    const valid = await CryptoService.verifyPassword(pwd, user.password_hash);
-    if (!valid) {
-        const attempts = await UserModel.incrementFailedAttempts(user.id);
-        const locked   = attempts >= LOCKOUT_THRESHOLD;
-        if (locked) await UserModel.lockAccount(user.id);   // first: the lock must not depend on the log
-
-        await AuditService.log({ action: 'LOGIN_FAILED', userId: user.id, details: { attempts }, ip, userAgent: ua, success: false });
-        if (locked) {
-            await AuditService.log({ action: 'ACCOUNT_LOCKED', userId: user.id, ip, userAgent: ua, success: false });
-            return res.status(423).json({ error: 'Account locked after 5 failed attempts. Try again in 15 minutes.' });
+    const mayTry = Boolean(user?.is_active) && LoginGuard.take(LoginGuard.accountOf(user), req.ip) && await UserModel.takeAttempt(user.id, req.ip);
+    const valid  = await CryptoService.verifyPassword(password, mayTry ? user.password_hash : DUMMY_HASH);
+    if (!mayTry || !valid) {
+        await AuditService.record(req, 'LOGIN_FAILED', user ? null : { identifier: name }, false, user?.id);
+        if (mayTry && await UserModel.closeIfAttacked(user.id)) {
+            await AuditService.record(req, 'ACCOUNT_LOCKED', { failures: MAX_ACCOUNT_FAILURES }, false, user.id);
         }
         return res.status(401).json({ error: 'Invalid credentials.' });
     }
 
-    await UserModel.resetFailedAttempts(user.id);
+    LoginGuard.clear(identifier, req.ip);
+    LoginGuard.clear(LoginGuard.accountOf(user), req.ip);
+    await UserModel.resetAttempts(user.id);
 
-    // Automatic migration bcrypt → Argon2id
-    if (CryptoService.needsRehash(user.password_hash)) {
-        try {
-            const newHash = await CryptoService.hashPassword(pwd);
-            await UserModel.updatePassword(user.id, newHash, user.must_change_password);
-        } catch {}
+    if (user.password_expires_at && user.password_expires_at < new Date().toISOString()) {
+        await AuditService.record(req, 'LOGIN_FAILED', { reason: 'The temporary password has expired' }, false, user.id);
+        return res.status(401).json({ error: 'This temporary password has expired. Ask an administrator for a new one.' });
     }
 
-    // ── WebAuthn gate: the user has a registered passkey ───────────────────────
-    const hasPasskey = await WebAuthnModel.hasCredentials(user.id);
-    if (hasPasskey) {
-        // Issue a temporary token (5 min) for the second step: passkey or recovery code
-        const pendingToken = jwt.sign(
-            { id: user.id, pendingWebAuthn: true },
-            process.env.JWT_SECRET,
-            { expiresIn: '5m' }
-        );
-        res.cookie('jwt_pending', pendingToken, {
-            httpOnly: true,
-            sameSite: 'strict',
-            secure  : true,   // server always runs HTTPS
-            maxAge  : 5 * 60 * 1000
-        });
-        await AuditService.log({ action: 'LOGIN_WEBAUTHN_REQUIRED', userId: user.id, ip, userAgent: ua, success: true });
-        return res.json({ requiresWebAuthn: true, message: 'Password accepted. Biometric verification required.' });
-    }
-    // ──────────────────────────────────────────────────────────────────────────
+    if (user.passkeys.length === 0) return SessionService.logIn(req, res, user, 'LOGIN_SUCCESS');
 
-    // Logged before the session is opened: no access without an audit trace
-    await UserModel.updateLastLogin(user.id, ip);
-    await AuditService.log({ action: 'LOGIN_SUCCESS', userId: user.id, ip, userAgent: ua, success: true });
-    await SessionService.open(res, user.id, ip);
-
-    res.json({ success: true, user: UserModel.toClient(user) });
+    await AuditService.record(req, 'LOGIN_WEBAUTHN_REQUIRED', null, true, user.id);
+    res.cookie(PENDING_COOKIE, TokenService.create('pending', user.id, PENDING_LOGIN_MS), { ...COOKIE_OPTIONS, maxAge: PENDING_LOGIN_MS });
+    res.json({ requiresWebAuthn: true, message: 'Password accepted. Biometric verification required.' });
 };
 
-// ── POST /api/auth/logout ─────────────────────────────────────────────────────
 const logout = async (req, res) => {
-    if (req.user?.id) {
-        await SessionModel.invalidateAll(req.user.id);
-        await AuditService.log({ action: 'LOGOUT', userId: req.user.id, ip: getIp(req), userAgent: getUA(req), success: true });
-    }
-    res.clearCookie('jwt', { httpOnly: true, sameSite: 'strict', secure: true });
+    await SessionModel.close(req.user.id);
+    await AuditService.record(req, 'LOGOUT');
+    res.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS);
     res.json({ success: true });
 };
 
-// ── GET /api/auth/me ──────────────────────────────────────────────────────────
 const me = (req, res) => {
     res.json({ user: UserModel.toClient(req.user) });
 };
 
-// ── POST /api/auth/change-password ───────────────────────────────────────────
 const changePassword = async (req, res) => {
-    const ip         = getIp(req);
-    const ua         = getUA(req);
-    const currentPwd = req.body.current_password || '';
-    const newPwd     = req.body.new_password || '';
-    const confirmPwd = req.body.confirm_password || '';
+    const { current_password: current, new_password: next, confirm_password: confirmation } = req.body;
 
-    if (newPwd !== confirmPwd) {
-        await AuditService.log({ action: 'PASSWORD_CHANGE_FAILED', userId: req.user.id, details: { reason: 'Passwords do not match' }, ip, userAgent: ua, success: false });
-        return res.status(400).json({ error: 'New passwords do not match.' });
-    }
+    const refuse = async (reason) => {
+        await AuditService.record(req, 'PASSWORD_CHANGE_FAILED', { reason }, false);
+        res.status(400).json({ error: reason });
+    };
+    if (next !== confirmation) return refuse('New passwords do not match.');
 
-    const strength = ValidationService.isStrongPassword(newPwd);
-    const reason   = newPwd === currentPwd ? 'The new password must be different from the current one.' : strength.reason;
-    if (reason) {
-        await AuditService.log({ action: 'PASSWORD_CHANGE_FAILED', userId: req.user.id, details: { reason }, ip, userAgent: ua, success: false });
-        return res.status(400).json({ error: reason });
-    }
+    const { password_hash } = await UserModel.findById(req.user.id);
+    if (!await CryptoService.verifyPassword(current, password_hash)) return refuse('Current password is incorrect.');
+    req.passwordConfirmed = true;
 
-    const user = await UserModel.findById(req.user.id);
-    const validCurrent = await CryptoService.verifyPassword(currentPwd, user.password_hash);
-    if (!validCurrent) {
-        await AuditService.log({ action: 'PASSWORD_CHANGE_FAILED', userId: req.user.id, details: { reason: 'Incorrect current password' }, ip, userAgent: ua, success: false });
-        // 400 and not 401: the session is still valid, and the client redirects to /login on 401
-        return res.status(400).json({ error: 'Current password is incorrect.' });
-    }
+    if (next === current) return refuse('The new password must be different from the current one.');
+    const problem = ValidationService.problemWithPassword(next, req.user);
+    if (problem) return refuse(problem);
 
-    // Hash with Argon2id
-    const newHash = await CryptoService.hashPassword(newPwd);
-    await UserModel.updatePassword(req.user.id, newHash, false);
-
-    // Revoke every session, including a stolen copy of this one, and keep the user logged in with a new token
-    await SessionService.open(res, req.user.id, ip);
-    await AuditService.log({ action: 'PASSWORD_CHANGED', userId: req.user.id, ip, userAgent: ua, success: true });
+    await AccountService.setPassword(req.user.id, next);
+    await SessionService.open(res, req.user.id, req.ip);
+    await AuditService.record(req, 'PASSWORD_CHANGED');
 
     res.json({ success: true, message: 'Password changed successfully. Hashed with Argon2id.' });
 };

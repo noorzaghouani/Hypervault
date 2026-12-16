@@ -1,58 +1,56 @@
 'use strict';
+const crypto = require('crypto');
+const fs     = require('fs');
+const path   = require('path');
+const { MIN_PASSWORD_LENGTH } = require('../config/security');
+
+const LEAKED_FILE = path.join(__dirname, '..', 'data', 'leaked-passwords.bin');
+let leaked;
+
+const CONTEXT = ['hypervault', 'superadmin', 'manager', 'employee', 'password'];
+
+const ROWS = ['abcdefghijklmnopqrstuvwxyz', '01234567890123456789', 'qwertyuiopasdfghjklzxcvbnm', 'azertyuiopqsdfghjklmwxcvbn']
+    .flatMap(row => [row, [...row].reverse().join('')]);
 
 class ValidationService {
-
-    // ── Sanitize 
-
     static sanitize(input) {
         if (typeof input !== 'string') return '';
         return input.replace(/[\0\u0008\u000B\u000C]/g, '').trim().replace(/[<>]/g, '');
     }
 
-    // ── Email 
-
     static isValidEmail(email) {
-        if (typeof email !== 'string' || email.length > 100) return false;   // size of the column
+        if (typeof email !== 'string' || email.length > 100) return false;
         return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
     }
-
-    // ── Username 
 
     static isValidUsername(username) {
         if (typeof username !== 'string') return false;
         return /^[a-zA-Z0-9_]{3,30}$/.test(username);
     }
 
-    // ── Password strength
-    
-    static isStrongPassword(password) {
-        if (typeof password !== 'string')       return { valid: false, reason: 'Password must be a string.' };
-        if (password.length < 12)               return { valid: false, reason: 'At least 12 characters required.' };
-        if (!/[A-Z]/.test(password))            return { valid: false, reason: 'One uppercase letter required.' };
-        if (!/[a-z]/.test(password))            return { valid: false, reason: 'One lowercase letter required.' };
-        if (!/[0-9]/.test(password))            return { valid: false, reason: 'One digit required.' };
-        if (!/[!@#$%^&*()\-_=+[\]{};'",.<>?]/.test(password))
-                                                return { valid: false, reason: 'One special character required.' };
-        return { valid: true };
+    static fingerprint(password) {
+        return crypto.createHash('sha256').update(password.toLowerCase()).digest('hex').slice(0, 12);
     }
 
-    static getPasswordStrength(password) {
-        if (typeof password !== 'string') return { score: 0, level: 'weak', feedback: [] };
+    static problemWithPassword(password, { username = '', email = '' } = {}) {
+        if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+            return `At least ${MIN_PASSWORD_LENGTH} characters are required. A short sentence works well.`;
+        }
+        let own = password.toLowerCase();
+        for (const word of [...CONTEXT, username, email.split('@')[0]]) {
+            if (word.length >= 3) own = own.replaceAll(word.toLowerCase(), '');
+        }
+        if (own.length < MIN_PASSWORD_LENGTH) {
+            return `Too easy to guess: your name, "password" and the name of the application do not count. Add ${MIN_PASSWORD_LENGTH - own.length} characters.`;
+        }
+        const text = own.replace(/[^\p{L}\p{N}]/gu, '') || own;
+        if ((text + text).indexOf(text, 1) < text.length) return 'Too easy to guess: the same word is repeated.';
+        if (ROWS.some(row => row.includes(text)))         return 'Too easy to guess: these keys follow each other.';
 
-        let score = 0;
-        const feedback = [];
-
-        if (password.length >= 12)                                          score += 25; else feedback.push('At least 12 characters');
-        if (/[A-Z]/.test(password))                                         score += 20; else feedback.push('One uppercase letter');
-        if (/[a-z]/.test(password))                                         score += 20; else feedback.push('One lowercase letter');
-        if (/[0-9]/.test(password))                                         score += 15; else feedback.push('One digit');
-        if (/[!@#$%^&*()\-_=+[\]{};'",.<>?]/.test(password))               score += 20; else feedback.push('One special character');
-
-        const level = score >= 80 ? 'strong' : score >= 50 ? 'medium' : 'weak';
-        return { score, level, feedback };
+        leaked ??= new Set(fs.readFileSync(LEAKED_FILE, 'hex').match(/.{12}/g));
+        if (leaked.has(ValidationService.fingerprint(password))) return 'This password is in a list of stolen passwords. Choose another one.';
+        return null;
     }
-
-    // ── Document fields 
 
     static isValidDocumentTitle(title) {
         if (typeof title !== 'string') return false;

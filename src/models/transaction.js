@@ -1,8 +1,7 @@
 'use strict';
 const pool = require('../config/db');
 
-// Several queries that must all succeed, or none. `work` receives the connection to use.
-module.exports = async (work) => {
+const transaction = async (work, attempts = 3) => {
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
@@ -11,8 +10,11 @@ module.exports = async (work) => {
         return result;
     } catch (err) {
         await connection.rollback();
+        if (err.code === 'ER_LOCK_DEADLOCK' && attempts > 1) return transaction(work, attempts - 1);
         throw err;
     } finally {
         connection.release();
     }
 };
+
+module.exports = (work) => transaction(work);

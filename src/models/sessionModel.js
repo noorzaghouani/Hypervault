@@ -1,48 +1,38 @@
 'use strict';
-const crypto = require('crypto');
-const pool   = require('../config/db');
+const pool        = require('../config/db');
+const transaction = require('./transaction');
+const { SESSION_IDLE_MS, SESSION_MAX_MS } = require('../config/security');
+const CryptoService = require('../services/cryptoService');
 
-// Hash the JWT before DB storage — raw token never persisted
-// If DB leaks, attacker cannot replay sessions
-const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const hashOf = (token) => CryptoService.sha256(token);
 
 class SessionModel {
-
-    // ── Create ────────────────────────────────────────────────────────────────
-
-    static async create(userId, token, expiresAt, ip) {
-        await pool.execute(
-            'INSERT INTO sessions (user_id, token_hash, expires_at, ip_address) VALUES (?, ?, ?, ?)',
-            [userId, hashToken(token), expiresAt, ip]
-        );
+    static async create(userId, token, ip) {
+        await transaction((connection) => connection.execute(
+            'REPLACE INTO sessions (user_id, token_hash, expires_at, ip_address) VALUES (?, ?, NOW() + INTERVAL ? SECOND, ?)',
+            [userId, hashOf(token), SESSION_MAX_MS / 1000, ip]
+        ));
     }
 
-    // ── Validate ──────────────────────────────────────────────────────────────
-
-    // Returns the session owner as stored in DB right now, or null if the session is
-    // unknown, revoked or expired, or if the account has been disabled
-    static async findActiveUser(token) {
+    static async isOpen(token, userId) {
         const [rows] = await pool.execute(
-            `SELECT u.id, u.username, u.email, u.role, u.must_change_password
-             FROM sessions s
-             JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ? AND s.is_valid = TRUE AND s.expires_at > NOW() AND u.is_active = TRUE`,
-            [hashToken(token)]
+            `SELECT last_seen_at < NOW() - INTERVAL 1 MINUTE AS stale FROM sessions
+             WHERE token_hash = ? AND user_id = ? AND expires_at > NOW() AND last_seen_at > NOW() - INTERVAL ? SECOND`,
+            [hashOf(token), userId, SESSION_IDLE_MS / 1000]
         );
-        return rows[0] || null;
+        if (rows.length === 0) return false;
+        if (rows[0].stale) await pool.execute('UPDATE sessions SET last_seen_at = NOW() WHERE user_id = ?', [userId]);
+        return true;
     }
 
-    // ── Invalidate ────────────────────────────────────────────────────────────
-
-    static async invalidateAll(userId) {
-        await pool.execute('UPDATE sessions SET is_valid = FALSE WHERE user_id = ?', [userId]);
+    static async close(userId, connection = pool) {
+        await connection.execute('DELETE FROM sessions WHERE user_id = ?', [userId]);
     }
 
-    // ── Cleanup expired/invalid sessions ─────────────────────────────────────
-
-    static async cleanupExpired() {
+    static async removeExpired() {
         const [result] = await pool.execute(
-            'DELETE FROM sessions WHERE expires_at < NOW() OR is_valid = FALSE'
+            'DELETE FROM sessions WHERE expires_at < NOW() OR last_seen_at < NOW() - INTERVAL ? SECOND',
+            [SESSION_IDLE_MS / 1000]
         );
         return result.affectedRows;
     }

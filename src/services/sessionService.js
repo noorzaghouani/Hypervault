@@ -1,35 +1,25 @@
 'use strict';
-const crypto       = require('crypto');
-const jwt          = require('jsonwebtoken');
+const { SESSION_MAX_MS } = require('../config/security');
+const { COOKIE_OPTIONS, PENDING_COOKIE, SESSION_COOKIE } = require('../config/cookies');
 const SessionModel = require('../models/sessionModel');
-
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-
-const COOKIE_OPTIONS = {
-    httpOnly: true,
-    secure  : true,   // server always runs HTTPS
-    sameSite: 'strict',
-    maxAge  : SESSION_TTL_MS
-};
+const UserModel    = require('../models/userModel');
+const AuditService = require('./auditService');
+const TokenService = require('./tokenService');
 
 class SessionService {
+    static async logIn(req, res, user, action, details) {
+        await UserModel.updateLastLogin(user.id, req.ip);
+        await AuditService.record(req, action, details, true, user.id);
 
-    // ── Open a session ────────────────────────────────────────────────────────
+        res.clearCookie(PENDING_COOKIE, COOKIE_OPTIONS);
+        await SessionService.open(res, user.id, req.ip);
+        res.json({ success: true, user: UserModel.toClient(user) });
+    }
 
-    // Revokes every previous session of the user, then issues a new one.
-    // The JWT only identifies the session: role and account status are read from the DB
-    // on each request (see requireAuth), so they can never be stale.
     static async open(res, userId, ip) {
-        const token = jwt.sign(
-            { id: userId, jti: crypto.randomUUID() },   // jti: two tokens issued in the same second stay distinct
-            process.env.JWT_SECRET,
-            { expiresIn: SESSION_TTL_MS / 1000 }
-        );
-
-        await SessionModel.invalidateAll(userId);
-        await SessionModel.create(userId, token, new Date(Date.now() + SESSION_TTL_MS), ip);
-
-        res.cookie('jwt', token, COOKIE_OPTIONS);
+        const token = TokenService.create('session', userId, SESSION_MAX_MS);
+        await SessionModel.create(userId, token, ip);
+        res.cookie(SESSION_COOKIE, token, COOKIE_OPTIONS);
     }
 }
 
